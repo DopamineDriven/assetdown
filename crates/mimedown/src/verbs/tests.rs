@@ -86,6 +86,39 @@ fn without_the_video_feature_what_a_film_has_is_said_to_be_switched_off() {
   assert_eq!(none_of(keyframes(&film)), off);
 }
 
+/// A waveform of these channels, each given as its peaks, ten frames to a peak.
+fn shape_of(channels: &[&[f32]]) -> Waveform {
+  let peaks = channels.first().map_or(0, |peak| peak.len());
+  Waveform {
+    sample_rate: 8000,
+    channel_count: channels.len(),
+    frame_count: peaks * 10,
+    duration_ms: 1.25 * peaks as f64,
+    boundaries: (0..=peaks as u32).map(|i| i * 10).collect(),
+    channels: channels
+      .iter()
+      .map(|peak| ChannelPeaks {
+        min: peak.iter().map(|largest| -largest).collect(),
+        max: peak.to_vec(),
+        peak: peak.to_vec(),
+        rms: vec![0.0; peak.len()],
+      })
+      .collect(),
+    gapless: true,
+    skipped_packets: 0,
+  }
+}
+
+#[test]
+fn the_envelope_is_the_loudest_channel_peak_by_peak() {
+  let left: &[f32] = &[0.25, 0.75, 0.0, 1.5];
+  let right: &[f32] = &[0.5, 0.125, 0.0, 0.5];
+  assert_eq!(shape_of(&[left, right]).envelope(), [0.5, 0.75, 0.0, 1.5]);
+  // One channel is its own envelope, and no sound has none.
+  assert_eq!(shape_of(&[left]).envelope(), left);
+  assert_eq!(shape_of(&[]).envelope(), [0.0f32; 0]);
+}
+
 #[test]
 fn every_reason_has_a_name() {
   let reasons = [
@@ -155,6 +188,14 @@ mod of_sound {
       assert_eq!(shape.duration_ms, theirs.duration_sec * 1000.0, "{name}");
       assert_eq!(shape.channels[0].max, theirs.channels[0].max, "{name}");
       assert_eq!(shape.channels[0].rms, theirs.channels[0].rms, "{name}");
+      // One line for all of it: no channel is louder anywhere, and one is as loud everywhere.
+      let envelope = shape.envelope();
+      assert_eq!(envelope.len(), 1024, "{name}");
+      for (i, loudest) in envelope.iter().enumerate() {
+        let here = shape.channels.iter().map(|channel| channel.peak[i]);
+        assert!(here.clone().all(|peak| peak <= *loudest), "{name} at {i}");
+        assert!(here.clone().any(|peak| peak == *loudest), "{name} at {i}");
+      }
     }
   }
 

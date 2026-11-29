@@ -1148,12 +1148,16 @@ pub struct Waveform {
   /// `boundaries[i]` up to `boundaries[i + 1]`.
   pub boundaries: Uint32Array,
   pub channels: Vec<WaveformChannel>,
+  /// The largest `peak` across the channels, peak by peak: the one line a player draws.
+  /// `audiodown` and `videodown` give the same array by this name.
+  pub envelope: Float32Array,
   pub gapless: bool,
   pub skipped_packets: u32,
 }
 
 impl From<mimedown::Waveform> for Waveform {
   fn from(shape: mimedown::Waveform) -> Self {
+    let envelope = Float32Array::new(shape.envelope());
     Waveform {
       sample_rate: shape.sample_rate,
       channel_count: size(shape.channel_count),
@@ -1171,6 +1175,7 @@ impl From<mimedown::Waveform> for Waveform {
           rms: Float64Array::new(channel.rms),
         })
         .collect(),
+      envelope,
       gapless: shape.gapless,
       skipped_packets: shape.skipped_packets,
     }

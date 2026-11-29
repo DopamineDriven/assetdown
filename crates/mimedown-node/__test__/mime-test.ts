@@ -29,6 +29,20 @@ export class MimeTest extends WorkupService {
     return this.wavOf(0.5, 8000, 1);
   }
 
+  /**
+   * A WAVE file of one second and two channels: the left sounds at a quarter of full scale
+   * through the first half, and the right at half of full scale through the second.
+   */
+  public get stereoWav() {
+    const file = this.wavOf(1, 8000, 2);
+    for (let frame = 0; frame < 8000; frame++) {
+      const left = 44 + frame * 4;
+      if (frame < 4000) file.writeInt16LE(8192, left);
+      else file.writeInt16LE(16384, left + 2);
+    }
+    return file;
+  }
+
   /** A WAVE file of this many seconds of silence, 16 bits to a sample. */
   public wavOf(seconds: number, samplesPerSecond: number, channels: number) {
     const bytesPerSecond = samplesPerSecond * channels * 2;

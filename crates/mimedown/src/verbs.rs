@@ -113,6 +113,23 @@ pub struct Waveform {
   pub skipped_packets: u32,
 }
 
+impl Waveform {
+  /// One line to draw the sound as: for each peak, the largest `peak` any channel has there.
+  /// It is what `audiodown` and `videodown` give by this name.
+  pub fn envelope(&self) -> Vec<f32> {
+    let peaks = self.boundaries.len().saturating_sub(1);
+    (0..peaks)
+      .map(|i| {
+        self
+          .channels
+          .iter()
+          .filter_map(|channel| channel.peak.get(i).copied())
+          .fold(0.0, f32::max)
+      })
+      .collect()
+  }
+}
+
 /// The image a poster is written as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PosterFormat {

@@ -403,6 +403,32 @@ describe("what takes more than a header", () => {
   );
 
   it(
+    "should give one envelope across the channels of a sound",
+    {},
+    async () => {
+      if (!builtWith().audio) return;
+      const shape = waveform(mimeTest.stereoWav, { peakCount: 2 });
+      assert.equal(shape.type, "made");
+      if (shape.type !== "made") return;
+      const { channels, envelope } = shape.waveform;
+      assert.deepEqual(
+        channels.map(({ peak }) => Array.from(peak)),
+        [
+          [0.25, 0],
+          [0, 0.5]
+        ]
+      );
+      // The louder channel at each peak, as a typed array like the rest.
+      assert.ok(envelope instanceof Float32Array);
+      assert.deepEqual(Array.from(envelope), [0.25, 0.5]);
+      assert.deepEqual(
+        await waveformAsync(mimeTest.stereoWav, { peakCount: 2 }),
+        shape
+      );
+    }
+  );
+
+  it(
     "should refuse options that contradict each other or are not whole numbers",
     {},
     () => {

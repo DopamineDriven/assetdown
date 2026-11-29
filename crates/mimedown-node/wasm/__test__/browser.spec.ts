@@ -109,6 +109,7 @@ try {
   clearInterval(timer);
   out.shapes = shapes.map((shape) => shape.type === "made" ? shape.waveform.frameCount : shape.type);
   out.peaks = shapes[0].type === "made" && shapes[0].waveform.channels[0].peak instanceof Float32Array;
+  out.envelope = shapes[0].type === "made" && shapes[0].waveform.envelope instanceof Float32Array && shapes[0].waveform.envelope.length;
   document.body.dataset.ms = String(Math.round(performance.now() - started));
   document.body.dataset.ticks = String(ticks);
   document.body.dataset.rejected = await worker.specsFromRangesAsync([{ offset: -1, bytes: still }]).then(() => "answered", (error) => error.message);
@@ -317,6 +318,8 @@ describe("the worker entry on a page", () => {
       Array.from({ length: AT_ONCE }, () => 30 * 48_000)
     );
     assert.equal(got.get("peaks"), true);
+    // And the one line across the channels, a typed array too, of as many peaks as were asked.
+    assert.equal(got.get("envelope"), 100);
   });
 
   it(

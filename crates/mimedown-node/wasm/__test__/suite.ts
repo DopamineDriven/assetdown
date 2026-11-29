@@ -251,6 +251,30 @@ export function wasmSuite(
     });
 
     it(
+      "should give one envelope across the channels of a sound",
+      {},
+      async () => {
+        const shape = waveform(mimeTest.stereoWav, { peakCount: 2 });
+        assert.ok(shape.type === "made");
+        const { channels, envelope } = shape.waveform;
+        assert.deepEqual(
+          channels.map(({ peak }) => Array.from(peak)),
+          [
+            [0.25, 0],
+            [0, 0.5]
+          ]
+        );
+        // The louder channel at each peak, as a typed array like the rest.
+        assert.ok(envelope instanceof Float32Array);
+        assert.deepEqual(Array.from(envelope), [0.25, 0.5]);
+        assert.deepEqual(
+          await waveformAsync(mimeTest.stereoWav, { peakCount: 2 }),
+          shape
+        );
+      }
+    );
+
+    it(
       "should say that a document has no waveform, poster, or keyframes",
       {},
       () => {

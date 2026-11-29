@@ -538,6 +538,11 @@ export interface Waveform {
    */
   boundaries: Uint32Array
   channels: Array<WaveformChannel>
+  /**
+   * The largest `peak` across the channels, peak by peak: the one line a player draws.
+   * `audiodown` and `videodown` give the same array by this name.
+   */
+  envelope: Float32Array
   gapless: boolean
   skippedPackets: number
 }

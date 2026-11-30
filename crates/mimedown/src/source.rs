@@ -180,6 +180,15 @@ impl<'a> Source<'a> {
     self.size
   }
 
+  /// The most things a walk of this file can meet. Nothing a file holds takes less than a byte,
+  /// so it holds no more of anything than it has bytes: a walk that goes on for more steps than
+  /// that is going round and not forward. It ends the walk of a damaged file, and is no bound
+  /// on a real one.
+  pub(crate) fn most_steps(&self) -> u64 {
+    let given = self.segments.last().map_or(0, Segment::end);
+    self.size.unwrap_or(given).max(given).saturating_add(1)
+  }
+
   /// How many bytes were given from the start of the file without a gap.
   pub(crate) fn head_len(&self) -> u64 {
     match self.segments.first() {

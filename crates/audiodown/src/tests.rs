@@ -396,11 +396,7 @@ fn rejects_invalid_pcm() {
 #[test]
 fn rejects_bad_resolutions() {
   let p = pcm(vec![0.; 20], 1);
-  for r in [
-    Resolution::PeakCount(0),
-    Resolution::SamplesPerPeak(0),
-    Resolution::PeakCount(1_000_001),
-  ] {
+  for r in [Resolution::PeakCount(0), Resolution::SamplesPerPeak(0)] {
     assert!(
       waveform::peaks(
         &p,
@@ -412,6 +408,34 @@ fn rejects_bad_resolutions() {
       .is_err()
     );
   }
+}
+
+#[test]
+fn a_sound_is_cut_as_finely_as_it_is_asked_to_be() {
+  // More than a million peaks, which was once refused: one to a frame here.
+  let frames = 1_000_500;
+  let p = pcm((0..frames).map(|i| (i % 7) as f32 / 8.).collect(), 1);
+  let cut = |resolution| {
+    let config = WaveformConfig {
+      resolution,
+      parallel: false,
+    };
+    waveform::peaks(&p, config).unwrap()
+  };
+  let by_count = cut(Resolution::PeakCount(1_000_500));
+  assert_eq!(by_count.channels[0].peak.len(), frames);
+  assert_eq!(by_count.channels[0].peak[6], 6. / 8.);
+  // Asked for more peaks than there are frames, it gives one to a frame and no error.
+  assert_eq!(
+    cut(Resolution::PeakCount(usize::MAX)).channels[0]
+      .peak
+      .len(),
+    frames
+  );
+  assert_eq!(
+    cut(Resolution::SamplesPerPeak(1)).channels[0].peak.len(),
+    frames
+  );
 }
 
 // ── decode ──────────────────────────────────────────────────────
@@ -427,16 +451,27 @@ fn decodes_pcm_wave_exactly() {
 }
 
 #[test]
-fn decoded_sample_limit_is_enforced() {
+fn a_sound_is_bounded_only_where_the_caller_sets_a_bound() {
+  // Nothing here decides that a sound is too long.
+  assert_eq!(DecodeConfig::default().max_decoded_samples, None);
   let err = decode_fixture(
     "stereo.wav",
     DecodeConfig {
-      max_decoded_samples: 100,
+      max_decoded_samples: Some(100),
       ..Default::default()
     },
   )
   .unwrap_err();
   assert!(err.contains("maxDecodedSamples"), "{err}");
+  // The bound is on what is held: one that all of the sound fits within refuses nothing.
+  let all = DecodeConfig {
+    max_decoded_samples: Some(88_200),
+    ..Default::default()
+  };
+  assert_eq!(
+    decode_fixture("stereo.wav", all).unwrap().samples.len(),
+    88_200
+  );
 }
 
 #[test]

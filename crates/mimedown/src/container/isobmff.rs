@@ -29,12 +29,16 @@ const OPENERS: [&[u8; 4]; 12] = [
 /// The types that can follow a first box at the top of a file, beyond the openers.
 const FOLLOWERS: [&[u8; 4]; 5] = [b"ftyp", b"mfra", b"prft", b"emsg", b"ssix"];
 
-/// No `ftyp` is longer than this: it is a few brands of four bytes each.
-const LONGEST_FILE_TYPE: u32 = 4096;
-
-/// No box but the media itself is this long. Four characters of text read as a length come to
-/// at least this much, so it is also what keeps `    free(pointer);` from being a box.
-const LONGEST_BOX: u64 = 0x2000_0000;
+/// Whether the four bytes of a length all read as text. A source file may open with four
+/// spaces and `free(pointer);`, which is a box's length and type to the eye and is no box. It
+/// is a rule for telling text from a box, and no bound on how long a box may be: a length of
+/// any size is taken when a byte of it is not a character of text.
+fn reads_as_text(stated: u32) -> bool {
+  stated
+    .to_be_bytes()
+    .iter()
+    .all(|byte| (0x20..=0x7E).contains(byte))
+}
 
 /// How the file opens, when it opens as ISO base media does.
 pub(crate) fn opening(source: &Source<'_>) -> Result<Option<Opening>, Missing> {
@@ -63,7 +67,7 @@ pub(crate) fn opening(source: &Source<'_>) -> Result<Option<Opening>, Missing> {
     stated => u64::from(stated),
   };
   let header = if stated == 1 { 16 } else { 8 };
-  if length < header || (!is_media && length >= LONGEST_BOX) {
+  if length < header || (!is_media && reads_as_text(stated)) {
     return Ok(None);
   }
   // A type of four letters is not much to go on, so the box has to end where another begins,
@@ -157,7 +161,7 @@ pub(crate) fn brands_at(source: &Source<'_>, at: u64) -> Result<Option<Brands>, 
 /// The brands of an `ftyp` box at `at` that says it is `stated` bytes long: a major brand, a
 /// version, and then as many compatible brands as fit.
 fn file_type(source: &Source<'_>, at: u64, stated: u32) -> Result<Option<Brands>, Missing> {
-  if !(16..=LONGEST_FILE_TYPE).contains(&stated) || !stated.is_multiple_of(4) {
+  if stated < 16 || !stated.is_multiple_of(4) {
     return Ok(None);
   }
   let Ok(length) = usize::try_from(stated - 8) else {

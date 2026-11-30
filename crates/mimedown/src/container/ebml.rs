@@ -16,9 +16,6 @@ const MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 /// The identifier of the element that holds the document type.
 const DOC_TYPE: u64 = 0x4282;
 
-/// A header is a few dozen bytes. One that states a length beyond this is read this far.
-const LONGEST_HEADER: u64 = 4096;
-
 /// The file's EBML header, when it opens with one.
 pub(crate) fn header(source: &Source<'_>) -> Result<Option<Header>, Missing> {
   if source.array::<4>(0)? != MAGIC {
@@ -34,7 +31,11 @@ pub(crate) fn header(source: &Source<'_>) -> Result<Option<Header>, Missing> {
   let Some((length, width)) = length else {
     return Ok(Some(unnamed));
   };
-  let wanted = usize::try_from(length.min(LONGEST_HEADER)).unwrap_or(0);
+  // A header that states a length past the end of the file is read as far as the file goes.
+  let left = source
+    .size()
+    .map_or(length, |size| size.saturating_sub(4 + width));
+  let wanted = usize::try_from(length.min(left)).unwrap_or(usize::MAX);
   let body = match source.read(4 + width, wanted) {
     Ok(body) => body,
     Err(Missing::PastEnd) => return Ok(Some(unnamed)),

@@ -102,3 +102,14 @@ fn a_cursor_says_where_it_points() {
     (32.0, ColorModel::Unknown)
   );
 }
+
+#[test]
+fn every_picture_an_icon_lists_is_listed() {
+  // Twice what was once read of a list, and nothing is said of leaving any out.
+  let pictures: Vec<([u8; 8], Vec<u8>)> = (0..2_000)
+    .map(|_| ([16, 16, 0, 0, 1, 0, 32, 0], bitmap()))
+    .collect();
+  let found = specs(&ico(1, &pictures));
+  assert_eq!(found.warnings, Vec::<String>::new());
+  assert_eq!(detail(&image_facts(found)).entries.len(), 2_000);
+}

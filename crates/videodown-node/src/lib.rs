@@ -33,7 +33,7 @@ use videodown::audio::{self, AudioOutcome, DecodeConfig, Pcm};
 use videodown::meta::{self, VideoMeta};
 use videodown::poster::{DEFAULT_QUALITY, PosterConfig, PosterOutcome};
 use videodown::sniff;
-use videodown::waveform::{self, Resolution, Waveform, WaveformConfig};
+use videodown::waveform::{Resolution, Waveform, WaveformConfig};
 
 // ── Errors ──────────────────────────────────────────────────────
 
@@ -47,6 +47,18 @@ fn invalid(message: impl Into<String>) -> Error {
 
 const PREFIX_MESSAGE: &str =
   "buffer is a prefix of the file; fetch the whole object before decoding its audio";
+
+/// The largest whole number an option may be: the largest a JS number holds exactly, or the
+/// largest this machine counts to where that is less. It is the bound of the type, and no
+/// judgment of how much sound is too much.
+const MOST: usize = {
+  let exact: u64 = (1 << 53) - 1;
+  if exact > usize::MAX as u64 {
+    usize::MAX
+  } else {
+    exact as usize
+  }
+};
 
 /// A JS number that must be an integer in `1..=max`. Rejects `1.5`, `NaN`
 /// and `Infinity` instead of silently truncating them.
@@ -98,12 +110,11 @@ fn decode_config(o: &DecodeOptions) -> Result<DecodeConfig> {
   Ok(DecodeConfig {
     gapless: o.gapless.unwrap_or(true),
     strict: o.strict.unwrap_or(true),
-    max_decoded_samples: integer(
-      o.max_decoded_samples
-        .unwrap_or(audio::DEFAULT_MAX_DECODED_SAMPLES as f64),
-      "maxDecodedSamples",
-      u32::MAX as usize,
-    )?,
+    // No bound unless the caller sets one.
+    max_decoded_samples: o
+      .max_decoded_samples
+      .map(|most| integer(most, "maxDecodedSamples", MOST))
+      .transpose()?,
   })
 }
 
@@ -112,13 +123,9 @@ fn waveform_configs(o: &WaveformOptions) -> Result<(DecodeConfig, WaveformConfig
     return Err(invalid("pass either peakCount or samplesPerPeak, not both"));
   }
   let resolution = if let Some(step) = o.samples_per_peak {
-    Resolution::SamplesPerPeak(integer(step, "samplesPerPeak", u32::MAX as usize)?)
+    Resolution::SamplesPerPeak(integer(step, "samplesPerPeak", MOST)?)
   } else {
-    Resolution::PeakCount(integer(
-      o.peak_count.unwrap_or(1024.0),
-      "peakCount",
-      waveform::MAX_PEAK_COUNT,
-    )?)
+    Resolution::PeakCount(integer(o.peak_count.unwrap_or(1024.0), "peakCount", MOST)?)
   };
   Ok((
     decode_config(&o.decode_options())?,

@@ -675,6 +675,20 @@ describe("decodeAudio", () => {
     }
   );
   it(
+    "should set no bound of its own on how much is decoded or how finely it is cut",
+    {},
+    () => {
+      // A bound past four thousand million and more than a million peaks: each was once
+      // refused. Asked for more peaks than there are frames, it gives one to a frame.
+      const fine = audioPeaks(faststart, {
+        peakCount: 2_000_000,
+        maxDecodedSamples: 5_000_000_000
+      });
+      assert.ok(fine);
+      assert.equal(fine.peakCount, fine.frameCount);
+    }
+  );
+  it(
     "the async form should agree, and reject where the sync one throws",
     {},
     async () => {
@@ -741,7 +755,7 @@ describe("audioPeaks", () => {
     );
     assert.throws(() => audioPeaks(faststart, { peakCount: 1.5 }), {
       code: "InvalidArg",
-      message: "peakCount must be an integer in 1..=1000000"
+      message: /^peakCount must be an integer in 1\.\.=\d+$/
     });
   });
   it("the async form should agree", {}, async () => {

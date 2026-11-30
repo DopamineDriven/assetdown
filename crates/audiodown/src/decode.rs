@@ -18,16 +18,15 @@ use symphonia::core::meta::MetadataOptions;
 
 use super::metadata::{AudioKind, normalize_rf64, sniff};
 
-pub const DEFAULT_MAX_DECODED_SAMPLES: usize = 64_000_000;
-
 #[derive(Clone, Copy, Debug)]
 pub struct DecodeConfig {
   /// Trim encoder delay / padding when the stream carries gapless metadata.
   pub gapless: bool,
   /// Fail on the first decoder error instead of skipping the packet.
   pub strict: bool,
-  /// Upper bound on interleaved scalar samples kept in memory.
-  pub max_decoded_samples: usize,
+  /// A bound on the interleaved samples kept in memory, where the caller sets one. With none,
+  /// every sample the file holds is decoded: nothing here decides that a sound is too long.
+  pub max_decoded_samples: Option<usize>,
 }
 
 impl Default for DecodeConfig {
@@ -35,7 +34,7 @@ impl Default for DecodeConfig {
     Self {
       gapless: true,
       strict: true,
-      max_decoded_samples: DEFAULT_MAX_DECODED_SAMPLES,
+      max_decoded_samples: None,
     }
   }
 }
@@ -72,7 +71,7 @@ impl AsRef<[u8]> for SharedBytes {
 }
 
 pub fn decode(data: Arc<Vec<u8>>, config: DecodeConfig) -> Result<Pcm, String> {
-  if config.max_decoded_samples == 0 {
+  if config.max_decoded_samples == Some(0) {
     return Err("maxDecodedSamples must be positive".into());
   }
   let kind = sniff(&data).ok_or("unrecognized audio magic")?;
@@ -165,7 +164,7 @@ pub fn decode(data: Arc<Vec<u8>>, config: DecodeConfig) -> Result<Pcm, String> {
       .len()
       .checked_add(additional)
       .ok_or("decoded sample count overflow")?;
-    if next > config.max_decoded_samples {
+    if config.max_decoded_samples.is_some_and(|most| next > most) {
       return Err("decoded audio exceeds maxDecodedSamples".into());
     }
 

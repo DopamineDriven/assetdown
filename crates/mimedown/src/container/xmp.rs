@@ -40,9 +40,6 @@ const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
 const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
 
-/// No packet has more nodes than this.
-const MOST_NODES: u32 = 200_000;
-
 /// What the packet in `bytes` says, when it is XML.
 pub(crate) fn parse(bytes: &[u8]) -> Option<Xmp> {
   let text = String::from_utf8_lossy(bytes);
@@ -50,7 +47,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Xmp> {
   // with zeros.
   let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
   let options = ParsingOptions {
-    nodes_limit: MOST_NODES,
+    // As many nodes as the parser can count, which is all it can hold.
+    nodes_limit: u32::MAX,
     ..ParsingOptions::default()
   };
   let document = Document::parse_with_options(text, options).ok()?;

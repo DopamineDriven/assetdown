@@ -347,3 +347,11 @@ fn a_value_that_lies_past_the_end_of_the_file_is_left_out_and_the_rest_is_kept()
   assert_eq!(detail(&facts).software, None);
   assert_eq!(detail(&facts).compression, Some(5));
 }
+
+#[test]
+fn every_page_is_counted_however_many_there_are() {
+  let pages: Vec<Vec<(u16, TiffValue)>> = (0..100_001).map(|_| page(8, 8, 2, 3)).collect();
+  let found = specs(&tiff(false, &pages));
+  assert_eq!(found.warnings, Vec::<String>::new());
+  assert_eq!(detail(&image_facts(found)).pages, 100_001);
+}

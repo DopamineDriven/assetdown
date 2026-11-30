@@ -32,10 +32,6 @@ const FIRST_MARK: u32 = 0xFFFF_FFFA;
 /// the rest of the list elsewhere, and a directory that far into the file is not followed.
 const TABLE_SECTORS_IN_HEADER: u64 = 109;
 
-/// No more sectors of directory than this are read, and no more names than this are listed.
-const MOST_DIRECTORY_SECTORS: usize = 1024;
-const MOST_CHILDREN: usize = 4096;
-
 /// The file's root, when it is a compound file.
 pub(crate) fn root(source: &Source<'_>) -> Result<Option<Root>, Missing> {
   if source.array::<8>(0)? != MAGIC {
@@ -114,7 +110,8 @@ fn read_directory(source: &Source<'_>, entries: &mut Vec<Entry>) -> Result<(), M
 
   let mut sector = u32::from_le_bytes([header[48], header[49], header[50], header[51]]);
   let mut read = HashSet::new();
-  while sector < FIRST_MARK && read.len() < MOST_DIRECTORY_SECTORS && read.insert(sector) {
+  // A chain of sectors that goes round ends where it meets a sector already read.
+  while sector < FIRST_MARK && read.insert(sector) {
     let bytes = source.read(
       offset_of(sector),
       usize::try_from(sector_bytes).unwrap_or(0),
@@ -158,7 +155,7 @@ fn root_of(entries: &[Entry]) -> Root {
     let Some(entry) = found else {
       continue;
     };
-    if children.len() >= MOST_CHILDREN || !seen.insert(id) {
+    if !seen.insert(id) {
       continue;
     }
     children.push(entry.name.clone());

@@ -726,37 +726,42 @@ fn text_that_is_not_markup_is_not_asked_for_again() {
 }
 
 #[test]
-fn markup_whose_opening_is_cut_short_is_asked_for_as_far_as_text_is_read_and_no_further() {
+fn markup_whose_opening_is_cut_short_is_asked_for_until_it_opens_however_far_in_that_is() {
+  // A comment longer than the sample that tells text from what is not, and then the root.
   let file = format!(
-    "<?xml version=\"1.0\"?>\n<!-- {} -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n{}",
-    "a long comment ".repeat(600),
-    "<!-- after it -->\n".repeat(5000)
+    "<?xml version=\"1.0\"?>\n<!-- {} -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+    "a long comment ".repeat(6000)
   )
   .into_bytes();
   assert!(file.len() > TEXT_SAMPLE);
   let size = u64::try_from(file.len()).ok();
-  let sample = u64::try_from(TEXT_SAMPLE).unwrap();
 
-  let head = [Piece {
-    offset: 0,
-    bytes: &file[..4096],
-  }];
-  let found = sniff_source(&Source::from_pieces(&head, size).unwrap());
-  assert_eq!(found.needs(), Some(ByteRange::forward(4096, sample - 4096)));
+  // Each ask carries on from what was given: a block, and then twice as much each time.
+  let mut given = 4096;
+  let mut asks = Vec::new();
+  let found = loop {
+    let head = [Piece {
+      offset: 0,
+      bytes: &file[..given],
+    }];
+    let found = sniff_source(&Source::from_pieces(&head, size).unwrap());
+    let Some(needs) = found.needs() else {
+      break found;
+    };
+    asks.push((needs.offset, needs.length));
+    given = usize::try_from(needs.offset + needs.length).unwrap();
+  };
+  assert_eq!(found.media_type(), MediaType::Svg);
+  assert_eq!(
+    asks[..4],
+    [(4096, 4096), (8192, 8192), (16384, 16384), (32768, 32768)]
+  );
+  // The last ask is past the sample, and stops where the file does.
+  let last = asks.last().copied().unwrap();
+  assert_eq!(last.0, 65536);
+  assert_eq!(Some(last.0 + last.1), size);
 
-  let more = [Piece {
-    offset: 0,
-    bytes: &file[..TEXT_SAMPLE],
-  }];
-  let found = sniff_source(&Source::from_pieces(&more, size).unwrap());
-  assert_eq!((found.media_type(), found.needs()), (MediaType::Svg, None));
-
-  // A file that ends before the sample would: only what there is of it is asked for.
-  let short = &file[..20_000];
-  let head = [Piece {
-    offset: 0,
-    bytes: &short[..4096],
-  }];
-  let found = sniff_source(&Source::from_pieces(&head, Some(20_000)).unwrap());
-  assert_eq!(found.needs(), Some(ByteRange::forward(4096, 20_000 - 4096)));
+  // A whole file whose opening never closes has no more to give, and asks for nothing.
+  let never = b"<?xml version=\"1.0\"?>\n<!-- a comment that is not closed";
+  assert_eq!(sniff_source(&Source::whole(never)).needs(), None);
 }

@@ -210,7 +210,7 @@ export interface DecodeOptions {
   gapless?: boolean
   /** Fail on the first decoder error instead of skipping the packet. Default `true`. */
   strict?: boolean
-  /** Cap on interleaved scalar samples kept in memory. Default `64_000_000`. */
+  /** A cap on interleaved scalar samples kept in memory. No cap unless one is given. */
   maxDecodedSamples?: number
 }
 
@@ -465,7 +465,7 @@ export interface WaveformPeaks {
   /** Actual bucket count (`peakCount` is capped at `frameCount`). */
   peakCount: number
   /** `peakCount + 1` frame offsets; bucket `i` covers `[boundaries[i], boundaries[i + 1])`. */
-  boundaries: Uint32Array
+  boundaries: Float64Array
   channels: Array<WaveformChannel>
   /**
    * `max(channel.peak[i])` across channels: the single-line display envelope.

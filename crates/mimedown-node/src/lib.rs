@@ -179,15 +179,17 @@ fn waveform_options(options: Option<WaveformOptions>) -> Result<mimedown::Wavefo
       return Err(invalid("pass either peakCount or samplesPerPeak, not both"));
     }
     (None, Some(frames)) => {
-      mimedown::Resolution::FramesPerPeak(count(frames, "samplesPerPeak", 1, u64::from(u32::MAX))?)
+      mimedown::Resolution::FramesPerPeak(count(frames, "samplesPerPeak", 1, SAFE)?)
     }
-    (Some(peaks), None) => mimedown::Resolution::Peaks(count(peaks, "peakCount", 1, 1_000_000)?),
+    (Some(peaks), None) => mimedown::Resolution::Peaks(count(peaks, "peakCount", 1, SAFE)?),
     (None, None) => usual.resolution,
   };
-  let max_decoded_samples = match options.max_decoded_samples {
-    Some(most) => count(most, "maxDecodedSamples", 1, u64::from(u32::MAX))?,
-    None => usual.max_decoded_samples,
-  };
+  // No bound unless the caller sets one, and then any whole number a JS number holds.
+  let max_decoded_samples = options
+    .max_decoded_samples
+    .map(|most| count(most, "maxDecodedSamples", 1, SAFE))
+    .transpose()?
+    .or(usual.max_decoded_samples);
   Ok(mimedown::WaveformOptions {
     resolution,
     gapless: options.gapless.unwrap_or(usual.gapless),

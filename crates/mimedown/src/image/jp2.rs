@@ -19,10 +19,6 @@ pub struct Jp2Detail {
   pub codestream: bool,
 }
 
-/// No more boxes than this are walked, and no header box or packet longer than this is read.
-const MOST_BOXES: usize = 1000;
-const LONGEST_BOX: u64 = 4 << 20;
-
 /// What marks a box of no fixed meaning as holding an XMP packet.
 const XMP_BOX: [u8; 16] = [
   0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
@@ -169,7 +165,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
   }
   let (mut header, mut packet, mut picture_at) = (None, None, None);
   let mut at = 0u64;
-  for _ in 0..MOST_BOXES {
+  for _ in 0..source.most_steps() {
     let found = match isobmff::box_at(source, at) {
       Ok(Some(found)) => found,
       Ok(None) => {
@@ -186,7 +182,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
     };
     let wanted = usize::try_from(found.payload).unwrap_or(usize::MAX);
     match &found.kind {
-      b"jp2h" if found.payload <= LONGEST_BOX => {
+      b"jp2h" => {
         let payload = reading.take(
           source.read(found.payload_at, wanted),
           "inside its header box",
@@ -194,7 +190,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
         header = Some(payload.to_vec());
       }
       // A box of no fixed meaning opens with sixteen bytes that say what it holds.
-      b"uuid" if found.payload <= LONGEST_BOX => {
+      b"uuid" => {
         let holds = reading.take(source.array::<16>(found.payload_at), "inside a box");
         if holds == Some(XMP_BOX)
           && let Some(payload) = reading.take(source.read(found.payload_at, wanted), "inside a box")

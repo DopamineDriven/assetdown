@@ -39,10 +39,37 @@ fn a_file_type_box_that_does_not_hold_together_is_not_one() {
   assert_eq!(whole(b"\0\0\0\x12ftypheic\0\0\0\0mi\0\0\0\0\0\0"), Ok(None));
   // A brand is four printable characters.
   assert_eq!(whole(b"\0\0\0\x10ftyp\x01\x02\x03\x04\0\0\0\0"), Ok(None));
-  // No file declares a thousand brands.
+}
+
+#[test]
+fn a_file_type_box_holds_as_many_brands_as_its_writer_put_there() {
+  // Two thousand of them, which was once more than a file type box could be.
   let mut huge = b"\0\0\x20\0ftypisom".to_vec();
   huge.resize(0x2000, b'a');
-  assert_eq!(whole(&huge), Ok(None));
+  let brands = whole(&huge).unwrap().unwrap().brands.unwrap();
+  assert_eq!(brands.compatible.len(), (0x2000 - 16) / 4);
+}
+
+#[test]
+fn a_first_box_of_any_length_is_believed_when_another_follows_it() {
+  // A movie's index of 768 megabytes, which was once longer than a box could be. Its head is
+  // given, and the box that follows it.
+  let length = 0x3000_0000u32;
+  let head = [&length.to_be_bytes()[..], b"moov", &[0; 8]].concat();
+  let next = boxed(b"mdat", &[0; 8]);
+  let pieces = [
+    Piece {
+      offset: 0,
+      bytes: &head,
+    },
+    Piece {
+      offset: u64::from(length),
+      bytes: &next,
+    },
+  ];
+  let size = u64::from(length) + 16;
+  let source = Source::from_pieces(&pieces, Some(size)).unwrap();
+  assert_eq!(opening(&source), opens_with(b"moov"));
 }
 
 #[test]

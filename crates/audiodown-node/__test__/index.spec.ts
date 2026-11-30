@@ -335,6 +335,23 @@ describe("decodeAudio", () => {
     });
   });
   it(
+    "should set no bound of its own on how much is decoded or how finely it is cut",
+    {},
+    () => {
+      // A bound past four thousand million and more than a million peaks: each was once
+      // refused. Asked for more peaks than there are frames, it gives one to a frame.
+      const fine = waveformPeaks(stereo, {
+        peakCount: 2_000_000,
+        maxDecodedSamples: 5_000_000_000
+      });
+      assert.deepEqual([fine.frameCount, fine.peakCount], [44100, 44100]);
+      assert.equal(
+        waveformPeaks(stereo, { samplesPerPeak: 5_000_000_000 }).peakCount,
+        1
+      );
+    }
+  );
+  it(
     "the async form should agree, and reject where the sync one throws",
     {},
     async () => {
@@ -376,7 +393,8 @@ describe("waveformPeaks", () => {
           -0.54998779296875
         ]
       );
-      assert.equal(peaks.boundaries instanceof Uint32Array, true);
+      // Frame offsets are as wide as a number is, so no count of frames is past them.
+      assert.equal(peaks.boundaries instanceof Float64Array, true);
       assert.equal(left.peak instanceof Float32Array, true);
       assert.equal(left.rms instanceof Float64Array, true);
     }
@@ -416,7 +434,7 @@ describe("waveformPeaks", () => {
     );
     assert.throws(() => waveformPeaks(stereo, { peakCount: 1.5 }), {
       code: "InvalidArg",
-      message: "peakCount must be an integer in 1..=1000000"
+      message: /^peakCount must be an integer in 1\.\.=\d+$/
     });
   });
   it("the async form should agree", {}, async () => {

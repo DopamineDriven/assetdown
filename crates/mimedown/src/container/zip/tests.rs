@@ -181,3 +181,19 @@ fn a_zip_that_lost_its_directory_lists_what_its_entries_lead_to() {
   assert!(!found.complete);
   assert_eq!(found.needs, None);
 }
+
+#[test]
+fn every_name_is_listed_however_many_and_however_long_the_directory() {
+  // Sixty thousand names of a hundred and twenty characters: six times the names once listed,
+  // in a directory longer than was once read.
+  let made: Vec<String> = (0..60_000).map(|i| format!("media/{i:0>114}")).collect();
+  let entries: Vec<(&str, &[u8])> = made.iter().map(|name| (name.as_str(), &b"x"[..])).collect();
+  let file = zip(&entries, Sizes::InHeader, b"");
+  let found = whole(&file);
+  assert_eq!(found.names.len(), 60_000);
+  assert!(found.complete);
+  assert_eq!(found.names.last(), made.last());
+  // And the same from the entries' own headers, when only the start of the file is given.
+  let cut = file.len() - 22;
+  assert_eq!(head(&file[..cut]).names.len(), 60_000);
+}

@@ -41,6 +41,18 @@ fn invalid(message: impl Into<String>) -> Error {
   Error::new(Status::InvalidArg, message.into())
 }
 
+/// The largest whole number an option may be: the largest a JS number holds exactly, or the
+/// largest this machine counts to where that is less. It is the bound of the type, and no
+/// judgment of how much sound is too much.
+const MOST: usize = {
+  let exact: u64 = (1 << 53) - 1;
+  if exact > usize::MAX as u64 {
+    usize::MAX
+  } else {
+    exact as usize
+  }
+};
+
 /// A JS number that must be an integer in `1..=max`. Rejects `1.5`, `NaN`
 /// and `Infinity` instead of silently truncating them.
 fn integer(value: f64, name: &str, max: usize) -> Result<usize> {
@@ -84,12 +96,11 @@ fn decode_config(o: &DecodeOptions) -> Result<DecodeConfig> {
   Ok(DecodeConfig {
     gapless: o.gapless.unwrap_or(true),
     strict: o.strict.unwrap_or(true),
-    max_decoded_samples: integer(
-      o.max_decoded_samples
-        .unwrap_or(decode::DEFAULT_MAX_DECODED_SAMPLES as f64),
-      "maxDecodedSamples",
-      u32::MAX as usize,
-    )?,
+    // No bound unless the caller sets one.
+    max_decoded_samples: o
+      .max_decoded_samples
+      .map(|most| integer(most, "maxDecodedSamples", MOST))
+      .transpose()?,
   })
 }
 
@@ -98,13 +109,9 @@ fn waveform_configs(o: &WaveformOptions) -> Result<(DecodeConfig, WaveformConfig
     return Err(invalid("pass either peakCount or samplesPerPeak, not both"));
   }
   let resolution = if let Some(step) = o.samples_per_peak {
-    Resolution::SamplesPerPeak(integer(step, "samplesPerPeak", u32::MAX as usize)?)
+    Resolution::SamplesPerPeak(integer(step, "samplesPerPeak", MOST)?)
   } else {
-    Resolution::PeakCount(integer(
-      o.peak_count.unwrap_or(1024.0),
-      "peakCount",
-      waveform::MAX_PEAK_COUNT,
-    )?)
+    Resolution::PeakCount(integer(o.peak_count.unwrap_or(1024.0), "peakCount", MOST)?)
   };
   Ok((
     decode_config(&o.decode_options())?,
@@ -236,10 +243,15 @@ fn analyze_async(
   )
 }
 
-fn pcm_from_js(samples: &[f32], sample_rate: f64, channels: f64, max: usize) -> Result<Pcm> {
+fn pcm_from_js(
+  samples: &[f32],
+  sample_rate: f64,
+  channels: f64,
+  max: Option<usize>,
+) -> Result<Pcm> {
   let sample_rate = integer(sample_rate, "sampleRate", u32::MAX as usize)? as u32;
   let channels = integer(channels, "channels", 64)?;
-  if samples.len() > max {
+  if max.is_some_and(|most| samples.len() > most) {
     return Err(invalid("PCM exceeds maxDecodedSamples"));
   }
   if samples.is_empty() || !samples.len().is_multiple_of(channels) {
@@ -743,8 +755,9 @@ impl AudioPcm {
 
   /// Frames per channel.
   #[napi(getter)]
-  pub fn frame_count(&self) -> u32 {
-    u32::try_from(self.pcm.frames()).unwrap_or(u32::MAX)
+  pub fn frame_count(&self) -> f64 {
+    // Frames held in memory are far fewer than the 2^53 below which a number is exact.
+    self.pcm.frames() as f64
   }
 
   #[napi(getter)]

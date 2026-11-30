@@ -402,3 +402,21 @@ fn an_animation_of_one_frame_is_a_still_picture() {
   let facts = image_facts(specs(&file));
   assert_eq!((facts.frames, facts.animated), (1, false));
 }
+
+#[test]
+fn a_file_of_many_chunks_and_long_ones_is_read_through() {
+  // More chunks than were once walked, and behind them the one that says the picture moves.
+  let mut before: Vec<Vec<u8>> = (0..100_001).map(|_| png_chunk(b"prVt", &[1])).collect();
+  before.push(png_chunk(b"acTL", &[0, 0, 0, 3, 0, 0, 0, 0]));
+  let file = png_with(png_header(100, 100, 8, 6), &before);
+  assert_eq!(specs(&file).media_type, MediaType::Apng);
+  // A chunk of text longer than a chunk was once read, and more text than was once kept.
+  let words = "x".repeat(5 << 20);
+  let text = [b"Comment\0", words.as_bytes()].concat();
+  let found = specs(&png_with(
+    png_header(8, 8, 8, 6),
+    &[png_chunk(b"tEXt", &text)],
+  ));
+  assert_eq!(found.warnings, Vec::<String>::new());
+  assert_eq!(detail(&image_facts(found)).text[0].text.len(), 5 << 20);
+}

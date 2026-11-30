@@ -22,11 +22,8 @@ pub struct JxlDetail {
   pub jpeg_reconstruction: bool,
 }
 
-/// No more of a codestream than this is read for its header, no more boxes than this are
-/// walked, and no box of what a camera wrote down longer than this is read.
+/// As much of a codestream as is read for its header, which is all a header takes.
 const HEADER_BYTES: usize = 4096;
-const MOST_BOXES: usize = 1000;
-const LONGEST_BOX: u64 = 4 << 20;
 
 /// The header's bits, read the way they are packed: the first in the lowest place of a byte.
 /// Every read is `None` once the bytes run out.
@@ -300,7 +297,7 @@ struct Opening {
 fn boxed(source: &Source<'_>, reading: &mut Reading) -> Opening {
   let (mut codestream, mut carried, mut lacking) = (Vec::new(), Carried::default(), None);
   let mut at = 0u64;
-  for _ in 0..MOST_BOXES {
+  for _ in 0..source.most_steps() {
     let found = match isobmff::box_at(source, at) {
       Ok(Some(found)) => found,
       Ok(None) => {
@@ -333,7 +330,7 @@ fn boxed(source: &Source<'_>, reading: &mut Reading) -> Opening {
           carried.compressed = true;
         }
       }
-      b"Exif" | b"xml " if found.payload <= LONGEST_BOX => {
+      b"Exif" | b"xml " => {
         match (source.read(found.payload_at, wanted), &found.kind) {
           // Four bytes that say how far in the block starts, and then the block.
           (Ok([o0, o1, o2, o3, block @ ..]), b"Exif") => {

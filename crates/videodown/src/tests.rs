@@ -767,7 +767,7 @@ fn decode_rejects_bad_config_and_magic() {
   let err = audio::decode(
     Arc::new(fixture("silent.mp4")),
     DecodeConfig {
-      max_decoded_samples: 0,
+      max_decoded_samples: Some(0),
       ..DecodeConfig::default()
     },
   )
@@ -778,12 +778,14 @@ fn decode_rejects_bad_config_and_magic() {
   let err = audio::decode(
     Arc::new(fixture("h264-aac-faststart.mp4")),
     DecodeConfig {
-      max_decoded_samples: 1_000,
+      max_decoded_samples: Some(1_000),
       ..DecodeConfig::default()
     },
   )
   .unwrap_err();
   assert!(err.contains("maxDecodedSamples"), "{err}");
+  // And where the caller sets none there is none: nothing here decides a sound is too long.
+  assert_eq!(DecodeConfig::default().max_decoded_samples, None);
 }
 
 // ── Pure helpers ────────────────────────────────────────────────

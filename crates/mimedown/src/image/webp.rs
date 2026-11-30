@@ -28,10 +28,6 @@ const HAS_EXIF: u8 = 0x08;
 const HAS_XMP: u8 = 0x04;
 const IS_ANIMATED: u8 = 0x02;
 
-/// No more chunks than this are walked, and no chunk longer than this is read.
-const MOST_CHUNKS: usize = 1_000_000;
-const LONGEST_CHUNK: u32 = 8 << 20;
-
 fn le24(low: u8, middle: u8, high: u8) -> u32 {
   u32::from_le_bytes([low, middle, high, 0])
 }
@@ -101,13 +97,8 @@ struct Chunks {
 impl Chunks {
   /// Walk the chunks from `at` to the end of the file. An error is the read that could not be
   /// made.
-  fn walk(
-    &mut self,
-    source: &Source<'_>,
-    mut at: u64,
-    reading: &mut Reading,
-  ) -> Result<(), Missing> {
-    for _ in 0..MOST_CHUNKS {
+  fn walk(&mut self, source: &Source<'_>, mut at: u64) -> Result<(), Missing> {
+    for _ in 0..source.most_steps() {
       let [k0, k1, k2, k3, l0, l1, l2, l3] = match source.array::<8>(at) {
         Ok(head) => head,
         // The file ends where its last chunk does.
@@ -139,11 +130,6 @@ impl Chunks {
           }
         }
         b"ICCP" | b"EXIF" | b"XMP " => {
-          if length > LONGEST_CHUNK {
-            let name = String::from_utf8_lossy(&kind).trim().to_string();
-            reading.warn(format!("a {name} chunk of {length} bytes was left out"));
-            continue;
-          }
           let payload = source.read(payload_at, usize::try_from(length).unwrap_or(0))?;
           match &kind {
             b"ICCP" => self.profile = Some(payload.to_vec()),
@@ -169,7 +155,7 @@ fn extended(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFacts> {
   let animated = flags & IS_ANIMATED != 0;
 
   let mut chunks = Chunks::default();
-  match chunks.walk(source, 30, reading) {
+  match chunks.walk(source, 30) {
     Ok(()) => {}
     Err(Missing::PastEnd) => reading.warn("the file ends inside a chunk"),
     // What the flags promise lies further on. A file that promises nothing more than a

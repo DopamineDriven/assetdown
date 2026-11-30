@@ -32,12 +32,6 @@ pub struct TiffDetail {
   pub date_time: Option<String>,
 }
 
-/// No more pages than this are counted.
-const MOST_PAGES: u32 = 100_000;
-
-/// No more of the directories a first directory points at than this are read.
-const MOST_SUB_DIRECTORIES: usize = 16;
-
 const SUBFILE_TYPE: u16 = 254;
 const WIDTH: u16 = 256;
 const HEIGHT: u16 = 257;
@@ -59,7 +53,6 @@ fn sub_directories(tiff: &Tiff<'_, '_>, first: &Directory) -> Result<Vec<Directo
   };
   offsets
     .into_iter()
-    .take(MOST_SUB_DIRECTORIES)
     .map(|offset| tiff.directory(offset))
     .collect()
 }
@@ -157,11 +150,12 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
     reading.warn("a value of its first directory lies past the end of the file and is left out");
   }
 
-  // The other pages are counted by following each directory to the next.
-  let mut pages = 1;
+  // The other pages are counted by following each directory to the next, however many there
+  // are: what ends the count of a file whose directories go round is meeting one again.
+  let mut pages = 1u32;
   let mut next = first.next;
   let mut counted = HashSet::from([tiff.first]);
-  while next != 0 && pages < MOST_PAGES {
+  while next != 0 {
     if !counted.insert(next) {
       reading.warn(
         "its directories lead back to one already counted, where the count of its pages stops",
@@ -170,7 +164,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
     }
     match tiff.directory(next) {
       Ok(directory) => {
-        pages += 1;
+        pages = pages.saturating_add(1);
         next = directory.next;
       }
       Err(missing) => {

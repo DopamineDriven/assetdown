@@ -496,9 +496,38 @@ describe("what takes more than a header", () => {
       );
       assert.equal(made.peakCount, 100);
       assert.equal(made.boundaries.length, 101);
+      // Frame offsets are as wide as a number is, so no count of frames is past them.
+      assert.ok(made.boundaries instanceof Float64Array);
       assert.equal(made.channels.at(0)?.peak.length, 100);
       const later = await waveformAsync(mimeTest.wav, { peakCount: 100 });
       assert.equal(later.type, "made");
+    }
+  );
+
+  it(
+    "should set no bound of its own on how much sound is read or how finely it is cut",
+    {},
+    () => {
+      if (!builtWith().audio) return;
+      // A bound past four thousand million and more than a million peaks: each was once
+      // refused. Asked for more peaks than there are frames, it gives one to a frame.
+      const fine = waveform(mimeTest.wav, {
+        peakCount: 2_000_000,
+        maxDecodedSamples: 5_000_000_000
+      });
+      assert.ok(fine.type === "made");
+      assert.deepEqual(
+        [fine.waveform.frameCount, fine.waveform.peakCount],
+        [4000, 4000]
+      );
+      // A bound the caller does set is still kept.
+      assert.deepEqual(waveform(mimeTest.wav, { maxDecodedSamples: 10 }), {
+        type: "nothing",
+        why: {
+          type: "failed",
+          reason: "decoded audio exceeds maxDecodedSamples"
+        }
+      });
     }
   );
 

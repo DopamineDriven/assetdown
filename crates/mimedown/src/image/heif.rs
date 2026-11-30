@@ -19,11 +19,6 @@ pub struct HeifDetail {
   pub tiled: bool,
 }
 
-/// No more boxes than this are walked at the top of the file, and no `meta` or `moov` box
-/// longer than this is read.
-const MOST_BOXES: usize = 10_000;
-const LONGEST_BOX: u64 = 16 << 20;
-
 /// The brands of a file that holds a sequence of pictures and not one.
 const SEQUENCE_BRANDS: [&[u8; 4]; 6] = [b"avis", b"msf1", b"hevc", b"hevx", b"hevm", b"hevs"];
 
@@ -249,9 +244,6 @@ impl<'a> Meta<'a> {
     ) else {
       return Ok(None);
     };
-    if u64::try_from(length).unwrap_or(u64::MAX) > LONGEST_BOX {
-      return Ok(None);
-    }
     if location.in_idat {
       return Ok(
         self
@@ -310,7 +302,7 @@ fn top_level(
 ) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
   let (mut meta, mut movie) = (None, None);
   let mut at = 0u64;
-  for _ in 0..MOST_BOXES {
+  for _ in 0..source.most_steps() {
     let done = meta.is_some() && (movie.is_some() || !sequence);
     let head = match source.array::<8>(at) {
       Ok(head) => head,
@@ -347,7 +339,7 @@ fn top_level(
       reading.warn("a box states a length shorter than its own header");
       break;
     }
-    if (&kind == b"meta" || &kind == b"moov") && length - header <= LONGEST_BOX {
+    if &kind == b"meta" || &kind == b"moov" {
       let wanted = usize::try_from(length - header).unwrap_or(0);
       let Some(payload) =
         reading.take(source.read(at + header, wanted), "inside its list of items")

@@ -33,9 +33,6 @@ pub struct HdrDetail {
   pub software: Option<String>,
 }
 
-/// No more of a file than this is read for its header.
-const LONGEST_HEADER: usize = 64 << 10;
-
 /// The line that gives the size: an axis and a count, twice. The first count is the lines of
 /// pixels and the second the pixels in a line. Which axis comes first and which way each
 /// runs say how the picture is to be turned, given here as EXIF numbers it.
@@ -60,24 +57,24 @@ fn size_line(line: &str) -> Option<(u32, u32, u8)> {
 }
 
 pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFacts> {
-  let head = source.head(LONGEST_HEADER);
+  // The header is as long as its writer made it, so all of the start that was given is read.
+  let head = source.head(usize::MAX);
   let text = String::from_utf8_lossy(head).replace("\r\n", "\n");
   // The header ends at an empty line, and the line after it gives the size.
   let lines = text
     .split_once("\n\n")
     .and_then(|(header, rest)| Some((header, rest.split_once('\n')?.0)));
   let Some((header, resolution)) = lines else {
+    // The header runs past what was given. More is asked for, a block and then twice as much,
+    // for as long as there is more; a file that ends first ends inside its header.
     let given = u64::try_from(head.len()).unwrap_or(u64::MAX);
-    let most = u64::try_from(LONGEST_HEADER).unwrap_or(u64::MAX);
-    let to = source.size().map_or(most, |size| size.min(most));
-    if to > given {
-      reading
-        .needs
-        .get_or_insert(ByteRange::forward(given, to - given));
-    } else if given < most {
-      reading.warn("the file ends inside its header");
-    } else {
-      reading.warn("the header is longer than is read");
+    match source.size() {
+      Some(size) if size <= given => reading.warn("the file ends inside its header"),
+      _ => {
+        reading
+          .needs
+          .get_or_insert(source.block(ByteRange::forward(given, 1)));
+      }
     }
     return None;
   };

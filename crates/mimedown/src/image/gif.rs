@@ -18,9 +18,6 @@ pub struct GifDetail {
   pub global_colors: Option<u16>,
 }
 
-/// No more blocks than this are walked.
-const MOST_BLOCKS: usize = 1_000_000;
-
 /// How many bytes a color table takes, from the three bits that give its size.
 fn table_bytes(packed: u8) -> u64 {
   3 * (2u64 << (packed & 0x07))
@@ -50,7 +47,7 @@ struct Blocks {
 impl Blocks {
   /// Walk the blocks from `at` to the trailer. An error is the read that could not be made.
   fn walk(&mut self, source: &Source<'_>, mut at: u64) -> Result<(), Missing> {
-    for _ in 0..MOST_BLOCKS {
+    for _ in 0..source.most_steps() {
       let [introducer] = source.array::<1>(at)?;
       match introducer {
         // A frame: where it sits and how big it is, a palette of its own, then its pixels.

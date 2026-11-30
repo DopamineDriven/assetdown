@@ -53,12 +53,10 @@ pub struct PngDetail {
 
 const SIGNATURE: u64 = 8;
 
-/// No more chunks than this are walked, no chunk longer than this is read, and no compressed
-/// chunk is inflated past it. Text beyond the last figure in total is left out.
-const MOST_CHUNKS: usize = 100_000;
-const LONGEST_CHUNK: u32 = 4 << 20;
+/// A compressed chunk is inflated no further than this. It is the one bound here on what a
+/// chunk may hold, and it is against a file made to swell: a few bytes can say they inflate
+/// to more than a machine has.
 const LONGEST_INFLATED: u64 = 4 << 20;
-const MOST_TEXT: usize = 256 << 10;
 
 /// Whether the file opens as a PNG does and the checksum of its header chunk holds: the
 /// signature, a chunk of thirteen bytes called `IHDR`, and the checksum of those. A signature
@@ -79,7 +77,7 @@ pub(crate) fn header_holds(source: &Source<'_>) -> Result<bool, Missing> {
 /// Whether the file is an animated PNG: an animation control chunk stands before the picture.
 pub(crate) fn is_animated(source: &Source<'_>) -> Result<bool, Missing> {
   let mut at = SIGNATURE;
-  for _ in 0..MOST_CHUNKS {
+  for _ in 0..source.most_steps() {
     let [l0, l1, l2, l3, kind @ ..] = source.array::<8>(at)?;
     match &kind {
       b"acTL" => return Ok(true),
@@ -106,7 +104,6 @@ struct Chunks {
   gamma: Option<f64>,
   density: Option<(u32, u32, u8)>,
   text: Vec<PngText>,
-  text_bytes: usize,
   modification_time: Option<String>,
 }
 
@@ -142,7 +139,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
   let mut chunks = Chunks::default();
   let mut at = SIGNATURE;
   let mut picture_seen = false;
-  for _ in 0..MOST_CHUNKS {
+  for _ in 0..source.most_steps() {
     let head = match source.array::<8>(at) {
       Ok(head) => head,
       // What follows the picture is optional, so it is not asked for.
@@ -164,10 +161,6 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
       b"IHDR" | b"acTL" | b"cICP" | b"iCCP" | b"gAMA" | b"pHYs" | b"tEXt" | b"zTXt" | b"iTXt"
       | b"tIME" | b"eXIf" => {
         let name = String::from_utf8_lossy(&kind).into_owned();
-        if length > LONGEST_CHUNK {
-          reading.warn(format!("a {name} chunk of {length} bytes was left out"));
-          continue;
-        }
         let wanted = usize::try_from(length).unwrap_or(0);
         let payload = match source.read(payload_at, wanted) {
           Ok(payload) => payload,
@@ -289,13 +282,6 @@ impl Chunks {
         .or_else(|| block.and_then(exif::from_bytes));
       return;
     }
-    if self.text_bytes + text.len() > MOST_TEXT {
-      reading.warn(format!(
-        "the text under {keyword:?} was left out: the file holds more text than is kept"
-      ));
-      return;
-    }
-    self.text_bytes += text.len();
     self.text.push(PngText {
       kind,
       keyword,

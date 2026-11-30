@@ -111,3 +111,17 @@ fn a_head_that_stops_inside_the_first_tag_is_words_for_now_and_asks_for_the_rest
   assert_eq!(head.needs.map(|range| range.offset), Some(300));
   assert_eq!(image_facts(specs(file.as_bytes())).width, 640.0);
 }
+
+#[test]
+fn a_root_behind_a_long_preamble_is_found() {
+  // A comment of a hundred thousand characters stands before the root, which is further in
+  // than a file was once read for one.
+  let file = format!(
+    "<?xml version=\"1.0\"?><!-- {} --><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"8\"><g/></svg>",
+    "x".repeat(100_000)
+  );
+  let found = specs(file.as_bytes());
+  assert_eq!(found.media_type, MediaType::Svg);
+  let facts = image_facts(found);
+  assert_eq!((facts.width, facts.height), (12.0, 8.0));
+}

@@ -11,8 +11,6 @@ use rayon::prelude::*;
 
 use super::audio::Pcm;
 
-pub const MAX_PEAK_COUNT: usize = 1_000_000;
-pub const MAX_CHANNEL_BUCKETS: usize = 4_000_000;
 /// Below this many interleaved samples the fork/join overhead outweighs the work.
 pub const PARALLEL_THRESHOLD: usize = 262_144;
 
@@ -65,7 +63,8 @@ pub struct Waveform {
   pub frame_count: usize,
   pub duration_sec: f64,
   /// Half-open frame boundaries; bucket `i` covers `[boundaries[i], boundaries[i + 1])`.
-  pub boundaries: Vec<u32>,
+  /// They count frames held in memory, and are as wide as that count is.
+  pub boundaries: Vec<usize>,
   pub channels: Vec<ChannelPeaks>,
   pub gapless_enabled: bool,
   pub skipped_packets: u32,
@@ -88,7 +87,7 @@ const EMPTY: Stats = Stats {
 ///
 /// `f32::min`/`max` ignore NaN, so non-finite input is detected afterwards
 /// through `energy`: a NaN or infinite sample poisons the squared sum, while
-/// any finite `f32` squared and summed over `u32::MAX` frames stays finite.
+/// any finite `f32` squared and summed over every frame a machine can hold stays finite.
 fn reduce_bucket(samples: &[f32], channels: usize, start: usize, end: usize, slot: &mut [Stats]) {
   let frames = &samples[start * channels..end * channels];
   if channels == 1 {
@@ -118,40 +117,24 @@ pub fn peaks(pcm: &Pcm, config: WaveformConfig) -> Result<Waveform, String> {
     return Err("PCM must contain complete sample frames, positive channels and sampleRate".into());
   }
   let frames = pcm.frames();
-  if frames > u32::MAX as usize {
-    return Err("waveform frame count exceeds Uint32 boundaries".into());
-  }
 
   let (count, step) = match config.resolution {
     Resolution::PeakCount(0) | Resolution::SamplesPerPeak(0) => {
       return Err("peakCount and samplesPerPeak must be positive".into());
     }
-    Resolution::PeakCount(count) => {
-      if count > MAX_PEAK_COUNT {
-        return Err(format!("peakCount exceeds {MAX_PEAK_COUNT}"));
-      }
-      (count.min(frames), None)
-    }
+    // As many peaks as are asked for, up to one for each frame: there is no more to cut.
+    Resolution::PeakCount(count) => (count.min(frames), None),
     Resolution::SamplesPerPeak(step) => (frames.div_ceil(step), Some(step)),
   };
-  if count > MAX_PEAK_COUNT {
-    return Err(format!(
-      "resolution produces more than {MAX_PEAK_COUNT} buckets"
-    ));
-  }
-  if count
-    .checked_mul(pcm.channels)
-    .is_none_or(|total| total > MAX_CHANNEL_BUCKETS)
-  {
-    return Err(format!(
-      "resolution produces more than {MAX_CHANNEL_BUCKETS} total channel-buckets"
-    ));
-  }
+  // Either way there are no more peaks than frames, so a peak for each channel is no more than
+  // the samples already held: how finely a sound is cut is the caller's to say.
 
-  let boundaries: Vec<u32> = (0..=count)
+  let boundaries: Vec<usize> = (0..=count)
     .map(|i| match step {
-      Some(step) => i.saturating_mul(step).min(frames) as u32,
-      None => ((i as u64 * frames as u64) / count as u64) as u32,
+      Some(step) => i.saturating_mul(step).min(frames),
+      // Worked twice as wide as a count is, since `i` times the frames can pass what one
+      // holds. `i` is no more than `count`, so the answer is no more than the frames, and fits.
+      None => (i as u128 * frames as u128 / count as u128) as usize,
     })
     .collect();
 
@@ -161,8 +144,8 @@ pub fn peaks(pcm: &Pcm, config: WaveformConfig) -> Result<Waveform, String> {
     reduce_bucket(
       &pcm.samples,
       channels,
-      boundaries[i] as usize,
-      boundaries[i + 1] as usize,
+      boundaries[i],
+      boundaries[i + 1],
       slot,
     );
   };
@@ -180,7 +163,8 @@ pub fn peaks(pcm: &Pcm, config: WaveformConfig) -> Result<Waveform, String> {
     .map(|_| ChannelPeaks::with_capacity(count))
     .collect();
   for (i, slot) in stats.chunks_exact(channels).enumerate() {
-    let bucket_frames = f64::from(boundaries[i + 1] - boundaries[i]);
+    // Frames held in memory are far fewer than the 2^53 below which a float is exact.
+    let bucket_frames = (boundaries[i + 1] - boundaries[i]) as f64;
     for (channel, s) in out.iter_mut().zip(slot) {
       channel.min.push(s.min);
       channel.max.push(s.max);

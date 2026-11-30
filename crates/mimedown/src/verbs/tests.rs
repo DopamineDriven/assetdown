@@ -94,7 +94,7 @@ fn shape_of(channels: &[&[f32]]) -> Waveform {
     channel_count: channels.len(),
     frame_count: peaks * 10,
     duration_ms: 1.25 * peaks as f64,
-    boundaries: (0..=peaks as u32).map(|i| i * 10).collect(),
+    boundaries: (0..=peaks).map(|i| i * 10).collect(),
     channels: channels
       .iter()
       .map(|peak| ChannelPeaks {

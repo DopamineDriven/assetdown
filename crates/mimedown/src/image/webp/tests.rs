@@ -244,3 +244,17 @@ fn the_animation_flag_over_a_single_frame_is_a_still_picture() {
   let facts = image_facts(specs(&file));
   assert_eq!((facts.frames, facts.animated), (1, false));
 }
+
+#[test]
+fn a_chunk_is_read_however_long_it_is() {
+  // A packet padded to nine megabytes, as a packet may be padded to be rewritten in place.
+  let packet = [XMP_PACKET.as_bytes(), &b" ".repeat(9 << 20)].concat();
+  let file = webp(&[
+    flags(HAS_XMP, 640, 480),
+    lossy(640, 480),
+    chunk(b"XMP ", &packet),
+  ]);
+  let found = specs(&file);
+  assert_eq!(found.warnings, Vec::<String>::new());
+  assert!(image_facts(found).xmp.is_some());
+}

@@ -125,3 +125,25 @@ fn a_file_with_no_line_for_its_size_says_so() {
   let cut = specs(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n");
   assert_eq!(cut.warnings, ["the file ends inside its header"]);
 }
+
+#[test]
+fn a_header_is_read_however_long_it_is() {
+  // A comment of a hundred thousand characters, which is more than was once read for a header.
+  let whole = file(
+    &format!("# {}\nFORMAT=32-bit_rle_rgbe\n", "x".repeat(100_000)),
+    "-Y 480 +X 640",
+  );
+  let found = specs(&whole);
+  assert_eq!(found.warnings, Vec::<String>::new());
+  let facts = image_facts(found);
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
+  // Given a part of it, the next stretch is asked for, and no word is said of its length.
+  let pieces = [Piece {
+    offset: 0,
+    bytes: &whole[..70_000],
+  }];
+  let size = u64::try_from(whole.len()).unwrap();
+  let head = specs_source(&Source::from_pieces(&pieces, Some(size)).unwrap());
+  assert_eq!(head.needs.map(|range| range.offset), Some(70_000));
+  assert_eq!(head.warnings, Vec::<String>::new());
+}

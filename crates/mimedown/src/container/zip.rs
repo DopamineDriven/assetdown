@@ -30,10 +30,6 @@ const CLOSING: [u8; 4] = *b"PK\x05\x06";
 /// starts no further from the end of the file than this.
 const CLOSING_REACH: u64 = 22 + 0xFFFF;
 
-/// No more names than this are listed, and no more of a directory than this is read.
-const MOST_NAMES: usize = 10_000;
-const MOST_DIRECTORY_BYTES: u32 = 8 << 20;
-
 /// The longest content a `mimetype` entry is read for.
 const LONGEST_DECLARATION: u32 = 255;
 
@@ -136,11 +132,11 @@ fn records(source: &Source<'_>) -> Result<(Vec<Record>, bool), NoDirectory> {
   if entries == 0xFFFF || length == u32::MAX || offset == u32::MAX {
     return Err(NoDirectory::Unreadable);
   }
-  let wanted = usize::try_from(length.min(MOST_DIRECTORY_BYTES)).unwrap_or(0);
+  let wanted = usize::try_from(length).unwrap_or(usize::MAX);
   let mut records = source.read(u64::from(offset), wanted)?;
 
   let mut names = Vec::new();
-  while names.len() < entries.min(MOST_NAMES) {
+  while names.len() < entries {
     let Some((record, rest)) = records.split_first_chunk::<46>() else {
       break;
     };
@@ -321,7 +317,8 @@ struct Walked {
 fn walk(source: &Source<'_>) -> (Vec<Walked>, bool) {
   let mut names = Vec::new();
   let mut at = 0u64;
-  while names.len() < MOST_NAMES {
+  // An entry is at least its header, so there are fewer of them than the file has bytes.
+  for _ in 0..source.most_steps() {
     if let Ok(signature) = source.array::<4>(at)
       && (signature == DIRECTORY_ENTRY || signature == CLOSING)
     {

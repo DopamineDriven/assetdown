@@ -30,9 +30,6 @@ pub struct IcoDetail {
   pub entries: Vec<IcoEntry>,
 }
 
-/// No more entries than this are listed.
-const MOST_ENTRIES: u16 = 1024;
-
 const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1A\n";
 
 pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFacts> {
@@ -43,14 +40,9 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
     IcoKind::Icon
   };
   let count = u16::from_le_bytes([c0, c1]);
-  if count > MOST_ENTRIES {
-    reading.warn(format!(
-      "{count} pictures are listed; the first {MOST_ENTRIES} were read"
-    ));
-  }
 
   let mut entries = Vec::new();
-  for index in 0..count.min(MOST_ENTRIES) {
+  for index in 0..count {
     let at = 6 + 16 * u64::from(index);
     let Some(entry) = reading.take(source.array::<16>(at), "inside its list of pictures") else {
       break;

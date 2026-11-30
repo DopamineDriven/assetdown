@@ -130,3 +130,12 @@ fn the_head_of_a_gif_asks_for_the_rest_because_the_frames_are_counted_to_the_end
   let head = specs_source(&Source::from_pieces(&pieces, None).unwrap());
   assert_eq!(head.needs, Some(ByteRange::forward(40, 1 << 20)));
 }
+
+#[test]
+fn a_file_of_more_blocks_than_were_once_walked_is_read_to_its_end() {
+  // A million and one comments with nothing in them, and then a second frame: it is counted.
+  let comments = [0x21u8, 0xFE, 0].repeat(1_000_001);
+  let file = [start(b"89a", 8, 8), frame(), comments, frame(), vec![0x3B]].concat();
+  let facts = image_facts(specs(&file));
+  assert_eq!((facts.frames, facts.animated), (2, true));
+}

@@ -1121,7 +1121,7 @@ pub struct WaveformOptions {
   pub gapless: Option<bool>,
   /// Stop at the first packet that does not decode. Default `true`.
   pub strict: Option<bool>,
-  /// The most samples, over all channels, held in memory. Default `64000000`.
+  /// The most samples, over all channels, held in memory. No limit unless one is given.
   pub max_decoded_samples: Option<f64>,
   /// Spread the work over the machine's cores. Default `true`.
   pub parallel: Option<bool>,
@@ -1145,16 +1145,22 @@ pub struct Waveform {
   /// Samples in each channel.
   pub frame_count: f64,
   pub duration_ms: f64,
-  pub peak_count: u32,
+  pub peak_count: f64,
   /// One more than `peakCount` frame offsets: peak `i` covers the frames from
   /// `boundaries[i]` up to `boundaries[i + 1]`.
-  pub boundaries: Uint32Array,
+  pub boundaries: Float64Array,
   pub channels: Vec<WaveformChannel>,
   /// The largest `peak` across the channels, peak by peak: the one line a player draws.
   /// `audiodown` and `videodown` give the same array by this name.
   pub envelope: Float32Array,
   pub gapless: bool,
   pub skipped_packets: u32,
+}
+
+/// A count of frames or of peaks as a JS number. They are held in memory, so they are far fewer
+/// than the 2^53 below which a number is exact.
+fn counted(count: usize) -> f64 {
+  count as f64
 }
 
 impl From<mimedown::Waveform> for Waveform {
@@ -1165,8 +1171,8 @@ impl From<mimedown::Waveform> for Waveform {
       channel_count: size(shape.channel_count),
       frame_count: number(u64::try_from(shape.frame_count).unwrap_or(u64::MAX)),
       duration_ms: shape.duration_ms,
-      peak_count: size(shape.boundaries.len().saturating_sub(1)),
-      boundaries: Uint32Array::new(shape.boundaries),
+      peak_count: counted(shape.boundaries.len().saturating_sub(1)),
+      boundaries: Float64Array::new(shape.boundaries.into_iter().map(counted).collect()),
       channels: shape
         .channels
         .into_iter()

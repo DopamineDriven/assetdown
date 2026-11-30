@@ -264,3 +264,11 @@ fn a_jpeg_ls_whose_scan_header_was_not_given_asks_for_it() {
   assert_eq!(found.media_type, MediaType::Jls);
   assert!(found.needs.is_some(), "{found:?}");
 }
+
+#[test]
+fn a_frame_header_behind_more_segments_than_were_once_walked_is_found() {
+  let mut segments: Vec<(u8, Vec<u8>)> = (0..10_001).map(|_| (0xFE, b"a note".to_vec())).collect();
+  segments.push((0xC0, jpeg_frame(640, 480, 3)));
+  let facts = image_facts(specs(&jpeg(&segments)));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
+}

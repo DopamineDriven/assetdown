@@ -15,9 +15,6 @@ pub struct SvgDetail {
   pub view_box: Option<[f64; 4]>,
 }
 
-/// How much of the start of a file is read for its root element.
-const HEAD_BYTES: usize = 64 << 10;
-
 /// A number written plainly, as digits with or without a point: its digits as one whole
 /// number, and how many of them stand after the point. `25.4` is 254 and 1.
 fn plainly(written: &str) -> Option<(u64, u32)> {
@@ -83,7 +80,9 @@ fn stated(length: f64) -> f64 {
 }
 
 pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFacts> {
-  let head = source.head(HEAD_BYTES);
+  // The root may open after as long a preamble as its writer put there, so all of the start
+  // that was given is read for it.
+  let head = source.head(usize::MAX);
   let cut = source
     .whole_file()
     .is_none_or(|file| file.len() > head.len());

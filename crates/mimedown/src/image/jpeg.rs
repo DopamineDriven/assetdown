@@ -26,9 +26,6 @@ pub struct JpegDetail {
   pub adobe_transform: Option<u8>,
 }
 
-/// No more segments than this are walked.
-const MOST_SEGMENTS: usize = 10_000;
-
 /// What the segments said, gathered as they are walked.
 #[derive(Default)]
 struct Segments {
@@ -92,7 +89,7 @@ fn is_frame(marker: u8) -> bool {
 /// that reaches its picture without one.
 pub(crate) fn frame_marker(source: &Source<'_>) -> Result<Option<u8>, Missing> {
   let mut at = 2u64;
-  for _ in 0..MOST_SEGMENTS {
+  for _ in 0..source.most_steps() {
     let [lead, marker] = source.array::<2>(at)?;
     if lead != 0xFF {
       return Ok(None);
@@ -131,7 +128,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
   let mut segments = Segments::default();
   let mut scan_at = None;
   let mut at = 2u64;
-  for _ in 0..MOST_SEGMENTS {
+  for _ in 0..source.most_steps() {
     let Some([lead, marker]) = reading.take(source.array::<2>(at), "before its picture begins")
     else {
       break;

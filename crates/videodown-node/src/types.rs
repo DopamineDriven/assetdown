@@ -546,7 +546,7 @@ pub struct DecodeOptions {
   pub gapless: Option<bool>,
   /// Fail on the first decoder error instead of skipping the packet. Default `true`.
   pub strict: Option<bool>,
-  /// Cap on interleaved scalar samples kept in memory. Default `64_000_000`.
+  /// A cap on interleaved scalar samples kept in memory. No cap unless one is given.
   pub max_decoded_samples: Option<f64>,
 }
 
@@ -617,15 +617,21 @@ pub struct DecodedAudio {
   pub sample_rate: u32,
   pub channels: u32,
   /// Frames per channel, not total scalar samples.
-  pub frame_count: u32,
+  pub frame_count: f64,
   pub duration_sec: f64,
   pub gapless_enabled: bool,
   pub skipped_packets: u32,
 }
 
+/// A count of frames or of peaks as a JS number. They are held in memory, so they are far fewer
+/// than the 2^53 below which a number is exact.
+fn counted(count: usize) -> f64 {
+  count as f64
+}
+
 impl From<Pcm> for DecodedAudio {
   fn from(p: Pcm) -> Self {
-    let frame_count = u32::try_from(p.frames()).unwrap_or(u32::MAX);
+    let frame_count = counted(p.frames());
     let duration_sec = p.duration_sec();
     DecodedAudio {
       samples: Float32Array::new(p.samples),
@@ -656,13 +662,13 @@ pub struct WaveformPeaks {
   pub sample_rate: u32,
   pub channel_count: u32,
   /// Frames per channel.
-  pub frame_count: u32,
+  pub frame_count: f64,
   /// Decoded duration: `frameCount / sampleRate`.
   pub duration_sec: f64,
   /// Actual bucket count (`peakCount` is capped at `frameCount`).
-  pub peak_count: u32,
+  pub peak_count: f64,
   /// `peakCount + 1` frame offsets; bucket `i` covers `[boundaries[i], boundaries[i + 1])`.
-  pub boundaries: Uint32Array,
+  pub boundaries: Float64Array,
   pub channels: Vec<WaveformChannel>,
   /// `max(channel.peak[i])` across channels: the single-line display envelope.
   /// `Array.from(envelope)` is what a `waveformPeaks` column wants.
@@ -683,10 +689,10 @@ impl From<Waveform> for WaveformPeaks {
     WaveformPeaks {
       sample_rate: w.sample_rate,
       channel_count: w.channel_count as u32,
-      frame_count: w.frame_count as u32,
+      frame_count: counted(w.frame_count),
       duration_sec: w.duration_sec,
-      peak_count: count as u32,
-      boundaries: Uint32Array::new(w.boundaries),
+      peak_count: counted(count),
+      boundaries: Float64Array::new(w.boundaries.into_iter().map(counted).collect()),
       envelope: Float32Array::new(envelope),
       channels: w
         .channels

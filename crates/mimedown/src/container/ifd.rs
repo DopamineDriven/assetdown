@@ -23,10 +23,6 @@ pub(crate) fn if_there<T: Default>(
   }
 }
 
-/// No more entries than this are read from one directory, and no value longer than this.
-const MOST_ENTRIES: u64 = 4096;
-const LONGEST_VALUE: u64 = 8 << 20;
-
 /// One entry of a directory.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
@@ -145,10 +141,16 @@ impl<'s, 'a> Tiff<'s, 'a> {
         12u64,
       )
     };
-    let listed = count.min(MOST_ENTRIES);
+    // Every entry the directory counts is read. A count that runs past the end of the file is
+    // a damaged one, and as many entries as the file has room for are read of it.
+    let room = self
+      .source
+      .size()
+      .map_or(count, |size| size.saturating_sub(entries_at) / entry_bytes);
+    let listed = count.min(room);
     let table = self.source.read(
       entries_at,
-      usize::try_from(listed * entry_bytes).unwrap_or(0),
+      usize::try_from(listed.saturating_mul(entry_bytes)).unwrap_or(usize::MAX),
     )?;
     let entries = table
       .chunks_exact(usize::try_from(entry_bytes).unwrap_or(12))
@@ -187,9 +189,7 @@ impl<'s, 'a> Tiff<'s, 'a> {
 
   /// The bytes of an entry's value: in the entry when they fit, at its offset when not.
   pub(crate) fn bytes(&self, entry: &Entry) -> Result<Vec<u8>, Missing> {
-    let length = width(entry.kind)
-      .saturating_mul(entry.count)
-      .min(LONGEST_VALUE);
+    let length = width(entry.kind).saturating_mul(entry.count);
     let fits = if self.big { 8 } else { 4 };
     let wanted = usize::try_from(length).unwrap_or(0);
     if length <= fits {

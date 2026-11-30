@@ -289,6 +289,22 @@ export function wasmSuite(
     });
 
     it(
+      "should set no bound of its own on how much sound is read or how finely it is cut",
+      {},
+      () => {
+        const fine = waveform(mimeTest.wav, {
+          peakCount: 2_000_000,
+          maxDecodedSamples: 4_000_000_000
+        });
+        assert.ok(fine.type === "made");
+        assert.deepEqual(
+          [fine.waveform.frameCount, fine.waveform.peakCount],
+          [4000, 4000]
+        );
+      }
+    );
+
+    it(
       "should give one envelope across the channels of a sound",
       {},
       async () => {

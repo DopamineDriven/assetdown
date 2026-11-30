@@ -122,7 +122,9 @@ pub struct Options<'a> {
   pub retry_on_unknown: bool,
 }
 
-/// How much of the start of a file is read to tell whether it is text and of what kind.
+/// How much of the start of a file is read to tell whether it is text and of what kind. It is
+/// a sample, and enough of one for that; markup whose first tag opens further in than this is
+/// read further, for as far as it takes.
 const TEXT_SAMPLE: usize = 64 << 10;
 
 /// What the file is of which `source` holds all or part.
@@ -364,32 +366,42 @@ fn first_pass(source: &Source<'_>, options: Options<'_>) -> Sniffed {
 /// The file as text, when it is text, and the kind of text it is. `leniently` reads it with
 /// the allowance a second look gives.
 fn written(source: &Source<'_>, options: Options<'_>, leniently: bool) -> Option<Hit> {
-  let sample = source.head(TEXT_SAMPLE);
-  let cut = source
-    .whole_file()
-    .is_none_or(|file| file.len() > sample.len());
   let decode = if leniently {
     text::decode_leniently
   } else {
     text::decode
   };
-  let (_, text) = decode(sample, cut)?;
+  // A sample tells text from what is not, and the kind of text, for all but markup whose first
+  // tag has not closed within it: a long preamble may stand before a root. That is read twice as
+  // far each time, until the tag is whole or the start that was given is at an end.
+  let mut reach = TEXT_SAMPLE;
+  let (text, cut, all_given) = loop {
+    let sample = source.head(reach);
+    let cut = source
+      .whole_file()
+      .is_none_or(|file| file.len() > sample.len());
+    let (_, text) = decode(sample, cut)?;
+    let all_given = sample.len() < reach;
+    if all_given || text::markup::opening(&text) != text::markup::Opening::Unfinished {
+      break (text, cut, all_given);
+    }
+    reach = reach.saturating_mul(2);
+  };
   let (media_type, evidence) = match text::kind(&text, cut, options.file_name) {
     Kind::Content(media_type) => (media_type, Evidence::Content),
     Kind::Named(media_type) => (media_type, Evidence::FileName),
   };
-  // Markup whose first tag runs past the bytes given cannot say what it is yet. More of the
-  // file can change that only as far as text is read at all, so that far is asked for and no
-  // further: an answer is not asked for twice, and a whole file asks for nothing.
+  // Markup whose first tag runs past the bytes given cannot say what it is yet, and more of the
+  // file can change that. So more is asked for while the file has more: a block, and then twice
+  // as much. A whole file asks for nothing.
   let given = source.head_len();
-  let sample = u64::try_from(TEXT_SAMPLE).unwrap_or(u64::MAX);
-  let read_to = source.size().map_or(sample, |size| size.min(sample));
+  let more = source.size().is_none_or(|size| given < size);
   let opening_cut =
-    given < read_to && text::markup::opening(&text) == text::markup::Opening::Unfinished;
+    all_given && more && text::markup::opening(&text) == text::markup::Opening::Unfinished;
   Some(Hit {
     media_type,
     evidence,
-    needs: opening_cut.then(|| ByteRange::forward(given, read_to - given)),
+    needs: opening_cut.then(|| source.block(ByteRange::forward(given, 1))),
   })
 }
 

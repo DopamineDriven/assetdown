@@ -6,7 +6,7 @@ name                   = "audiodown-node"
 publish                = false
 repository.workspace   = true
 rust-version.workspace = true
-version                = "0.2.0"
+version                = "0.3.0"
 [dependencies]
 audiodown.workspace   = true
 napi                  = { workspace = true, features = ["tokio_rt"] }

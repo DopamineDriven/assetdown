@@ -558,7 +558,7 @@ export interface Waveform {
    * One more than `peakCount` frame offsets: peak `i` covers the frames from
    * `boundaries[i]` up to `boundaries[i + 1]`.
    */
-  boundaries: Uint32Array
+  boundaries: Float64Array
   channels: Array<WaveformChannel>
   /**
    * The largest `peak` across the channels, peak by peak: the one line a player draws.
@@ -590,7 +590,7 @@ export interface WaveformOptions {
   gapless?: boolean
   /** Stop at the first packet that does not decode. Default `true`. */
   strict?: boolean
-  /** The most samples, over all channels, held in memory. Default `64000000`. */
+  /** The most samples, over all channels, held in memory. No limit unless one is given. */
   maxDecodedSamples?: number
   /** Spread the work over the machine's cores. Default `true`. */
   parallel?: boolean

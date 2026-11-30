@@ -67,8 +67,9 @@ pub struct WaveformOptions {
   pub gapless: bool,
   /// Stop at the first packet that does not decode, and do not step over it.
   pub strict: bool,
-  /// The most samples, over all channels, that are held in memory.
-  pub max_decoded_samples: usize,
+  /// The most samples, over all channels, that are held in memory, where the caller sets a
+  /// bound. With none, all of the sound is decoded however long it is.
+  pub max_decoded_samples: Option<usize>,
   /// Spread the work over the machine's cores.
   pub parallel: bool,
 }
@@ -79,7 +80,7 @@ impl Default for WaveformOptions {
       resolution: Resolution::Peaks(1024),
       gapless: true,
       strict: true,
-      max_decoded_samples: 64_000_000,
+      max_decoded_samples: None,
       parallel: true,
     }
   }
@@ -105,7 +106,7 @@ pub struct Waveform {
   pub duration_ms: f64,
   /// Where each peak begins and ends, in frames: peak `i` covers the frames from
   /// `boundaries[i]` up to `boundaries[i + 1]`.
-  pub boundaries: Vec<u32>,
+  pub boundaries: Vec<usize>,
   pub channels: Vec<ChannelPeaks>,
   /// The encoder's padding was left off.
   pub gapless: bool,

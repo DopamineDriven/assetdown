@@ -43,6 +43,13 @@ export class MimeTest extends WorkupService {
     return file;
   }
 
+  /** A drawing whose root states this size, each side as it is to be written, units and all. */
+  public svgOf(width: string, height: string) {
+    return Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="1" height="1"/></svg>`
+    );
+  }
+
   /** A WAVE file of this many seconds of silence, 16 bits to a sample. */
   public wavOf(seconds: number, samplesPerSecond: number, channels: number) {
     const bytesPerSecond = samplesPerSecond * channels * 2;

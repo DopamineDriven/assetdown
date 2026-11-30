@@ -34,7 +34,7 @@ fn the_frame_header_gives_the_size_and_the_channels() {
   let found = specs(&file);
   assert_eq!(found.media_type, MediaType::Jpeg);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert_eq!(
     (facts.frames, facts.animated, facts.has_alpha),
     (1, false, Some(false))
@@ -170,7 +170,7 @@ fn a_profile_that_cannot_be_read_is_still_said_to_be_there() {
 fn markers_may_be_padded_and_a_file_with_no_frame_says_so() {
   let mut padded = jpeg(&[(0xC0, jpeg_frame(64, 48, 3))]);
   padded.splice(2..2, [0xFF, 0xFF]);
-  assert_eq!(image_facts(specs(&padded)).width, 64);
+  assert_eq!(image_facts(specs(&padded)).width, 64.0);
 
   let frameless = specs(&jpeg(&[jfif(1, 72, 72)]));
   assert_eq!(
@@ -203,7 +203,7 @@ fn a_head_that_stops_before_the_frame_header_asks_for_a_block_from_where_it_stop
   let whole = head(file.len());
   assert_eq!(
     (whole.needs, image_facts(whole).width),
-    (None::<ByteRange>, 640)
+    (None::<ByteRange>, 640.0)
   );
 }
 
@@ -229,7 +229,7 @@ fn a_jpeg_ls_has_a_jpeg_s_facts_and_says_whether_it_lost_anything() {
   assert_eq!(found.media_type, MediaType::Jls);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   // It has no transform of color of its own: three channels are red, green and blue.
   assert_eq!(
     (facts.color_model, facts.color_space),

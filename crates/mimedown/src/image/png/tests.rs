@@ -48,7 +48,7 @@ fn the_header_gives_the_size_the_depth_and_how_color_is_kept() {
   ];
   for (color_type, color_model, color_space, alpha) in cases {
     let facts = image_facts(specs(&png_with(png_header(640, 480, 8, color_type), &[])));
-    assert_eq!((facts.width, facts.height), (640, 480));
+    assert_eq!((facts.width, facts.height), (640.0, 480.0));
     assert_eq!((facts.frames, facts.animated), (1, false));
     assert_eq!(facts.color_model, color_model);
     // A file that says nothing of its color is taken for sRGB, or for gray.
@@ -253,7 +253,7 @@ fn a_head_that_stops_before_the_picture_asks_for_more_and_one_that_reaches_it_do
   let needs = short.needs.unwrap();
   assert_eq!(needs.offset, 100);
   assert!(needs.length >= 461, "{needs:?}");
-  assert_eq!(image_facts(short).width, 8);
+  assert_eq!(image_facts(short).width, 8.0);
   // The picture has begun: what follows it may or may not be there, and is not asked for.
   let enough = head(570);
   assert_eq!((enough.needs, enough.warnings.len()), (None, 0));
@@ -275,7 +275,7 @@ fn a_damaged_file_is_still_a_png_and_says_what_is_wrong() {
   );
   let cut = specs(&file[..50]);
   assert_eq!(cut.warnings, ["the file ends inside its tEXt chunk"]);
-  assert_eq!(image_facts(cut).width, 8);
+  assert_eq!(image_facts(cut).width, 8.0);
 }
 
 #[test]

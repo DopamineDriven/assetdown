@@ -90,7 +90,7 @@ fn the_header_box_gives_the_size_the_channels_and_the_depth() {
   assert_eq!(found.warnings, Vec::<String>::new());
   assert_eq!(found.needs, None);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (640, 480, 1));
+  assert_eq!((facts.width, facts.height, facts.frames), (640.0, 480.0, 1));
   assert_eq!(
     (facts.color_model, facts.color_space, facts.has_alpha),
     (ColorModel::Rgb, ColorSpace::Srgb, Some(false))
@@ -219,7 +219,7 @@ fn a_codestream_with_no_boxes_gives_its_size_from_its_own_marker() {
   assert_eq!(found.media_type, MediaType::J2c);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert_eq!(
     (facts.color_model, facts.color_space, facts.has_alpha),
     (ColorModel::Rgb, ColorSpace::Unknown, None)
@@ -252,7 +252,7 @@ fn a_file_with_no_header_box_is_read_from_its_picture() {
   .concat();
   let found = specs(&bare);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert_eq!(detail(&facts).components, 1);
 }
 

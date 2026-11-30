@@ -49,7 +49,7 @@ fn detail(facts: &ImageFacts) -> &GifDetail {
 fn a_still_gif_is_one_frame_on_its_screen() {
   let file = [start(b"89a", 320, 240), frame(), vec![0x3B]].concat();
   let facts = image_facts(specs(&file));
-  assert_eq!((facts.width, facts.height), (320, 240));
+  assert_eq!((facts.width, facts.height), (320.0, 240.0));
   assert_eq!((facts.frames, facts.animated), (1, false));
   assert_eq!(facts.has_alpha, Some(false));
   assert_eq!(
@@ -125,7 +125,7 @@ fn the_head_of_a_gif_asks_for_the_rest_because_the_frames_are_counted_to_the_end
   let head = specs_source(&Source::from_pieces(&pieces, Some(size)).unwrap());
   assert_eq!(head.needs, Some(ByteRange::forward(40, size - 40)));
   let facts = image_facts(head);
-  assert_eq!((facts.width, facts.frames), (64, 1));
+  assert_eq!((facts.width, facts.frames), (64.0, 1));
   // With no size to go by, the next stretch is asked for.
   let head = specs_source(&Source::from_pieces(&pieces, None).unwrap());
   assert_eq!(head.needs, Some(ByteRange::forward(40, 1 << 20)));

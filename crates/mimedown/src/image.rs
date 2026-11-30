@@ -146,8 +146,10 @@ pub enum ImageDetail {
 /// What an image's header says of it. The fields are the columns of an image's metadata row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageFacts {
-  pub width: u32,
-  pub height: u32,
+  /// The size, in pixels. It is a whole number for every format but SVG: an SVG's size is as
+  /// its root states it, which need not be whole, and a small one rounded is another shape.
+  pub width: f64,
+  pub height: f64,
   /// How many frames the picture is made of: more than one for an animation, one for a
   /// still. An icon's sizes and a TIFF's pages are not frames; each is in its format's own
   /// detail. An animated JPEG XL says it moves and not how many frames it has, so it is one.
@@ -178,14 +180,14 @@ pub struct ImageFacts {
 impl ImageFacts {
   /// Width over height. None for an image that states no size.
   pub fn aspect_ratio(&self) -> Option<f64> {
-    (self.height != 0).then(|| f64::from(self.width) / f64::from(self.height))
+    (self.height > 0.0).then(|| self.width / self.height)
   }
 
   /// The facts of an image of this size, with everything a format may add left unsaid.
   pub(crate) fn sized(width: u32, height: u32, detail: ImageDetail) -> Self {
     ImageFacts {
-      width,
-      height,
+      width: f64::from(width),
+      height: f64::from(height),
       frames: 1,
       animated: false,
       has_alpha: None,

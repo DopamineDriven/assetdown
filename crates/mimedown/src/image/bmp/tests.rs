@@ -43,7 +43,7 @@ fn detail(facts: &ImageFacts) -> &BmpDetail {
 #[test]
 fn an_ordinary_bitmap_is_stored_from_the_bottom_up_and_is_not_turned() {
   let facts = image_facts(specs(&bmp(&header(40, 100, 50, 24, 0))));
-  assert_eq!((facts.width, facts.height), (100, 50));
+  assert_eq!((facts.width, facts.height), (100.0, 50.0));
   assert_eq!((facts.frames, facts.animated), (1, false));
   assert_eq!(
     (facts.color_model, facts.color_space),
@@ -65,7 +65,7 @@ fn an_ordinary_bitmap_is_stored_from_the_bottom_up_and_is_not_turned() {
 #[test]
 fn a_negative_height_is_a_bitmap_stored_from_the_top_down() {
   let facts = image_facts(specs(&bmp(&header(40, 100, -50, 24, 0))));
-  assert_eq!((facts.width, facts.height), (100, 50));
+  assert_eq!((facts.width, facts.height), (100.0, 50.0));
   assert!(detail(&facts).top_down);
 }
 
@@ -117,7 +117,7 @@ fn the_first_version_of_the_header_keeps_its_size_in_two_bytes_each() {
   ]
   .concat();
   let facts = image_facts(specs(&bmp(&old)));
-  assert_eq!((facts.width, facts.height), (300, 200));
+  assert_eq!((facts.width, facts.height), (300.0, 200.0));
   assert_eq!(facts.color_model, ColorModel::Indexed);
   assert_eq!(
     (detail(&facts).header_bytes, detail(&facts).bits_per_pixel),

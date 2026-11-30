@@ -365,6 +365,33 @@ describe("the frames of a picture", () => {
     return [mime, frames, animated];
   };
 
+  it(
+    "should give a drawing's size as it is stated, and not rounded",
+    {},
+    () => {
+      // Rounded, this one would be six by five, and another shape.
+      const small = picture(mimeTest.svgOf("5.55", "5.45"));
+      assert.deepEqual(
+        [small.mime, small.width, small.height],
+        ["image/svg+xml", 5.55, 5.45]
+      );
+      assert.equal(small.aspectRatio, 5.55 / 5.45);
+      assert.ok(small.detail.type === "svg");
+      assert.deepEqual(
+        [small.detail.svg.width, small.detail.svg.height],
+        ["5.55", "5.45"]
+      );
+      // A whole number of pixels written in another unit is whole.
+      const inch = picture(mimeTest.svgOf("25.4mm", "1in"));
+      assert.deepEqual([inch.width, inch.height], [96, 96]);
+      // And every other picture's size is a whole number of pixels, as it was.
+      const still = picture(mimeTest.png);
+      assert.ok(
+        Number.isInteger(still.width) && Number.isInteger(still.height)
+      );
+    }
+  );
+
   it("should tell a still picture from one that moves", {}, () => {
     assert.deepEqual(moves(mimeTest.pngOf()), ["image/png", 1, false]);
     assert.deepEqual(moves(mimeTest.pngOf(3)), ["image/apng", 3, true]);

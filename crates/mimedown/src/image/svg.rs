@@ -18,34 +18,67 @@ pub struct SvgDetail {
 /// How much of the start of a file is read for its root element.
 const HEAD_BYTES: usize = 64 << 10;
 
+/// A number written plainly, as digits with or without a point: its digits as one whole
+/// number, and how many of them stand after the point. `25.4` is 254 and 1.
+fn plainly(written: &str) -> Option<(u64, u32)> {
+  let (before, after) = written.split_once('.').unwrap_or((written, ""));
+  let digits_only = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+  if (before.is_empty() && after.is_empty()) || !digits_only(before) || !digits_only(after) {
+    return None;
+  }
+  let digits = before
+    .bytes()
+    .chain(after.bytes())
+    .try_fold(0u64, |so_far, byte| {
+      so_far.checked_mul(10)?.checked_add(u64::from(byte - b'0'))
+    })?;
+  Some((digits, u32::try_from(after.len()).ok()?))
+}
+
+/// The largest whole number below which every whole number is a float exactly.
+const EXACT: u64 = 1 << 53;
+
 /// A length in pixels, when it is written in a unit that has a size of its own.
 fn pixels(written: &str) -> Option<f64> {
   let written = written.trim();
   let digits = written
     .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
     .unwrap_or(written.len());
-  let size: f64 = written[..digits].parse().ok()?;
-  let to_pixels = match written[digits..].trim() {
-    "" | "px" => 1.0,
-    "pt" => 96.0 / 72.0,
-    "pc" => 16.0,
-    "mm" => 96.0 / 25.4,
-    "cm" => 96.0 / 2.54,
-    "in" => 96.0,
+  let number = &written[..digits];
+  // So many pixels to so many of the unit, at 96 pixels to the inch: 96 to 25.4 millimeters
+  // is 480 to 127.
+  let (pixels, of_the_unit): (u64, u64) = match written[digits..].trim() {
+    "" | "px" => (1, 1),
+    "pt" => (4, 3),
+    "pc" => (16, 1),
+    "mm" => (480, 127),
+    "cm" => (4800, 127),
+    "in" => (96, 1),
     // A share of something else, or a size that depends on a font.
     _ => return None,
   };
-  Some(size * to_pixels)
+  // A number written plainly is worked in whole numbers and divided once, which gives the
+  // float nearest the length: an inch written as `25.4mm` is 96, and not 96 and a little.
+  let exactly = plainly(number).and_then(|(digits, places)| {
+    let times = digits.checked_mul(pixels)?;
+    let over = 10u64.checked_pow(places)?.checked_mul(of_the_unit)?;
+    // Both are below the bound, so each is the same number as a float.
+    (times < EXACT && over < EXACT).then(|| times as f64 / over as f64)
+  });
+  exactly.or_else(|| {
+    let size: f64 = number.parse().ok()?;
+    // The two are small whole numbers, and floats exactly.
+    Some(size * pixels as f64 / of_the_unit as f64)
+  })
 }
 
-/// A length as a whole number of pixels. A size that is not a size is none.
-fn whole(length: f64) -> u32 {
-  let rounded = length.round();
-  if rounded.is_finite() && (0.0..=f64::from(u32::MAX)).contains(&rounded) {
-    // Checked to be a whole number within range, so the conversion keeps its value.
-    rounded as u32
+/// A length as it is stated, and not rounded: a drawing five and a half pixels wide is not six
+/// wide. A size that is not a size, being less than nothing or without end, is none.
+fn stated(length: f64) -> f64 {
+  if length.is_finite() && length >= 0.0 {
+    length
   } else {
-    0
+    0.0
   }
 }
 
@@ -79,7 +112,7 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
       .attribute(name)
       .and_then(pixels)
       .or(view_box.map(|view_box| view_box[of_box]))
-      .map_or(0, whole)
+      .map_or(0.0, stated)
   };
   let detail = ImageDetail::Svg(SvgDetail {
     width: root.attribute("width").map(str::to_string),
@@ -87,9 +120,11 @@ pub(crate) fn read(source: &Source<'_>, reading: &mut Reading) -> Option<ImageFa
     view_box,
   });
   Some(ImageFacts {
+    width: side("width", 2),
+    height: side("height", 3),
     color_model: ColorModel::Vector,
     color_space: ColorSpace::Srgb,
-    ..ImageFacts::sized(side("width", 2), side("height", 3), detail)
+    ..ImageFacts::sized(0, 0, detail)
   })
 }
 

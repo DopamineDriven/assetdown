@@ -60,7 +60,7 @@ fn a_file_behind_leading_bytes_is_found_and_says_how_many_there_were() {
   let Facts::Image(facts) = &found.facts else {
     panic!("no image facts: {found:?}");
   };
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert_eq!(
     Retry::LeadingBytes { skipped: 100 }.as_str(),
     "leadingBytes"

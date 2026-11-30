@@ -80,7 +80,7 @@ fn the_two_simple_forms_keep_their_size_in_the_picture_itself() {
   let found = specs(&webp(&[lossy(640, 480)]));
   assert_eq!(found.media_type, MediaType::Webp);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (640, 480, 1));
+  assert_eq!((facts.width, facts.height, facts.frames), (640.0, 480.0, 1));
   assert!(!facts.animated);
   assert_eq!(
     (facts.has_alpha, facts.color_model, facts.color_space),
@@ -92,7 +92,7 @@ fn the_two_simple_forms_keep_their_size_in_the_picture_itself() {
   );
 
   let facts = image_facts(specs(&webp(&[lossless(1024, 512, true)])));
-  assert_eq!((facts.width, facts.height), (1024, 512));
+  assert_eq!((facts.width, facts.height), (1024.0, 512.0));
   assert_eq!(
     (facts.has_alpha, facts.color_model),
     (Some(true), ColorModel::Rgba)
@@ -108,7 +108,7 @@ fn the_two_simple_forms_keep_their_size_in_the_picture_itself() {
 fn the_extended_form_keeps_its_size_in_three_bytes_each_whatever_they_are() {
   // 1,024 by 768: a byte of each is zero, which is a digit like any other.
   let facts = image_facts(specs(&webp(&[flags(0, 1024, 768), lossy(1024, 768)])));
-  assert_eq!((facts.width, facts.height), (1024, 768));
+  assert_eq!((facts.width, facts.height), (1024.0, 768.0));
   assert_eq!(
     (facts.has_alpha, facts.animated, facts.frames),
     (Some(false), false, 1)
@@ -121,7 +121,7 @@ fn the_extended_form_keeps_its_size_in_three_bytes_each_whatever_they_are() {
   let facts = image_facts(specs(&webp(&[flags(HAS_ALPHA, 16_777_216, 1)])));
   assert_eq!(
     (facts.width, facts.height, facts.has_alpha),
-    (16_777_216, 1, Some(true))
+    (16_777_216.0, 1.0, Some(true))
   );
 }
 
@@ -205,7 +205,7 @@ fn a_head_asks_for_the_rest_only_when_the_flags_promise_something_further_on() {
   let plain = webp(&[flags(HAS_ALPHA, 64, 64), picture.clone()]);
   let found = head(&plain, None);
   assert_eq!(found.needs, None);
-  assert_eq!(image_facts(found).width, 64);
+  assert_eq!(image_facts(found).width, 64.0);
 
   // EXIF promised, after a picture the head does not reach the end of.
   let noted = webp(&[

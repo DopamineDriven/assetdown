@@ -42,7 +42,7 @@ fn the_directory_gives_the_size_and_the_pixel_format() {
   assert_eq!(found.media_type, MediaType::Jxr);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (640, 480, 1));
+  assert_eq!((facts.width, facts.height, facts.frames), (640.0, 480.0, 1));
   assert_eq!(
     (facts.color_model, facts.color_space),
     (ColorModel::Rgb, ColorSpace::Srgb)
@@ -178,7 +178,7 @@ fn a_file_from_when_the_format_was_hd_photo_is_read_the_same() {
   let facts = image_facts(found);
   assert_eq!(
     (facts.width, facts.height, detail(&facts).version),
-    (320, 200, 0)
+    (320.0, 200.0, 0)
   );
 }
 

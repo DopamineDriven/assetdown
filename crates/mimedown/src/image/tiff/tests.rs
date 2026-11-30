@@ -28,7 +28,10 @@ fn the_first_directory_gives_the_size_and_what_the_samples_mean() {
     let found = specs(&tiff(little, &[page(1200, 900, 2, 3)]));
     assert_eq!(found.media_type, MediaType::Tiff);
     let facts = image_facts(found);
-    assert_eq!((facts.width, facts.height, facts.frames), (1200, 900, 1));
+    assert_eq!(
+      (facts.width, facts.height, facts.frames),
+      (1200.0, 900.0, 1)
+    );
     assert_eq!(
       (facts.color_model, facts.color_space),
       (ColorModel::Rgb, ColorSpace::Srgb)
@@ -105,7 +108,7 @@ fn the_pages_are_counted_by_following_each_directory_to_the_next() {
   let facts = image_facts(specs(&file));
   // The size is the first page's.
   // Pages are not frames: nothing here moves.
-  assert_eq!((facts.width, facts.frames, facts.animated), (8, 1, false));
+  assert_eq!((facts.width, facts.frames, facts.animated), (8.0, 1, false));
   assert_eq!(detail(&facts).pages, 3);
 }
 
@@ -117,7 +120,7 @@ fn a_bigtiff_is_read_by_the_same_reader() {
       &[(256, 4, 70_000), (257, 4, 50_000), (262, 3, 1), (277, 3, 1)],
     );
     let facts = image_facts(specs(&file));
-    assert_eq!((facts.width, facts.height), (70_000, 50_000));
+    assert_eq!((facts.width, facts.height), (70_000.0, 50_000.0));
     assert_eq!(facts.color_model, ColorModel::Grayscale);
     assert!(detail(&facts).big);
   }
@@ -210,7 +213,7 @@ fn a_directory_at_the_end_of_the_file_is_asked_for_by_where_the_header_says_it_i
   ];
   let both = specs_source(&Source::from_pieces(&pieces, None).unwrap());
   assert_eq!(both.needs, None);
-  assert_eq!(image_facts(both).width, 640);
+  assert_eq!(image_facts(both).width, 640.0);
 }
 
 #[test]
@@ -257,7 +260,10 @@ fn a_camera_s_file_gives_the_size_of_what_its_sensor_recorded() {
   assert_eq!(found.media_type, MediaType::Nef);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (6032, 4032, 1));
+  assert_eq!(
+    (facts.width, facts.height, facts.frames),
+    (6032.0, 4032.0, 1)
+  );
   // Who made it and how it is to be turned are said once, in the first directory.
   assert_eq!(facts.camera_make.as_deref(), Some("NIKON CORPORATION"));
   assert_eq!(facts.orientation, Some(6));
@@ -272,7 +278,10 @@ fn the_other_directories_of_a_camera_s_file_are_copies_and_not_pages() {
   let found = specs(&tiff(true, &[first, copy(true, 160, 120, 6)]));
   assert_eq!(found.media_type, MediaType::Dng);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (5184, 3456, 1));
+  assert_eq!(
+    (facts.width, facts.height, facts.frames),
+    (5184.0, 3456.0, 1)
+  );
   assert_eq!(detail(&facts).pages, 2);
 }
 
@@ -286,7 +295,10 @@ fn a_tiff_that_keeps_smaller_copies_of_itself_has_the_size_of_its_first_director
   let found = specs(&tiff(false, &[first]));
   assert_eq!(found.media_type, MediaType::Tiff);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (4000, 3000, 1));
+  assert_eq!(
+    (facts.width, facts.height, facts.frames),
+    (4000.0, 3000.0, 1)
+  );
 }
 
 /// Where a directory of six entries that starts at offset 8 says the next one is.
@@ -331,7 +343,7 @@ fn a_value_that_lies_past_the_end_of_the_file_is_left_out_and_the_rest_is_kept()
     ["a value of its first directory lies past the end of the file and is left out"]
   );
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert_eq!(detail(&facts).software, None);
   assert_eq!(detail(&facts).compression, Some(5));
 }

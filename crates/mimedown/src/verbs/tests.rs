@@ -295,7 +295,10 @@ mod of_film {
       let Facts::Image(picture) = found.facts else {
         panic!("the poster has no image facts");
       };
-      assert_eq!((picture.width, picture.height), (still.width, still.height));
+      assert_eq!(
+        (picture.width, picture.height),
+        (f64::from(still.width), f64::from(still.height))
+      );
     }
   }
 

@@ -28,7 +28,7 @@ fn the_line_after_the_header_gives_the_size() {
   assert_eq!(found.media_type, MediaType::Hdr);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height, facts.frames), (640, 480, 1));
+  assert_eq!((facts.width, facts.height, facts.frames), (640.0, 480.0, 1));
   assert_eq!((facts.has_alpha, facts.orientation), (Some(false), Some(1)));
   assert_eq!(
     (facts.color_model, facts.color_space),
@@ -80,7 +80,7 @@ fn the_order_and_signs_of_the_size_say_how_the_picture_is_turned() {
     let facts = image_facts(specs(&file("", resolution)));
     assert_eq!(
       (facts.width, facts.height, facts.orientation),
-      (640, 480, Some(turn)),
+      (640.0, 480.0, Some(turn)),
       "{resolution}"
     );
   }
@@ -92,7 +92,7 @@ fn a_file_that_opens_the_older_way_is_read_the_same() {
   let found = specs(old);
   assert_eq!(found.media_type, MediaType::Hdr);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (3, 2));
+  assert_eq!((facts.width, facts.height), (3.0, 2.0));
 }
 
 #[test]

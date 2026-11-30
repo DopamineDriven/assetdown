@@ -46,7 +46,7 @@ fn an_icon_is_as_large_as_its_largest_picture() {
     ],
   );
   let facts = image_facts(specs(&file));
-  assert_eq!((facts.width, facts.height), (256, 256));
+  assert_eq!((facts.width, facts.height), (256.0, 256.0));
   // Three sizes of one picture are a set, not frames: they are in the detail below.
   assert_eq!((facts.frames, facts.animated), (1, false));
   assert_eq!(
@@ -81,7 +81,7 @@ fn a_picture_that_is_a_png_states_its_own_size() {
     ],
   );
   let facts = image_facts(specs(&file));
-  assert_eq!((facts.width, facts.height), (512, 512));
+  assert_eq!((facts.width, facts.height), (512.0, 512.0));
   assert_eq!(facts.color_model, ColorModel::Rgba);
   let png = &detail(&facts).entries[1];
   assert_eq!((png.width, png.png, png.bits_per_pixel), (512, true, None));
@@ -97,5 +97,8 @@ fn a_cursor_says_where_it_points() {
     (detail.entries[0].hotspot, detail.entries[0].bits_per_pixel),
     (Some((7, 9)), None)
   );
-  assert_eq!((facts.width, facts.color_model), (32, ColorModel::Unknown));
+  assert_eq!(
+    (facts.width, facts.color_model),
+    (32.0, ColorModel::Unknown)
+  );
 }

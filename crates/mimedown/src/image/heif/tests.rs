@@ -44,7 +44,7 @@ fn the_picture_s_own_properties_give_its_size_its_depth_and_its_color() {
   let facts = image_facts(found);
   assert_eq!(
     (facts.width, facts.height, facts.frames, facts.animated),
-    (1920, 1080, 1, false)
+    (1920.0, 1080.0, 1, false)
   );
   assert_eq!(
     (facts.has_alpha, facts.color_model, facts.color_space),
@@ -81,7 +81,7 @@ fn a_picture_stored_as_a_grid_is_as_large_as_the_grid_and_not_as_a_tile() {
   let found = specs(&file);
   assert_eq!(found.media_type, MediaType::Heic);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (4032, 3024));
+  assert_eq!((facts.width, facts.height), (4032.0, 3024.0));
   assert_eq!(
     (detail(&facts).tiled, detail(&facts).codec.as_deref()),
     (true, Some("hvc1"))
@@ -238,7 +238,10 @@ fn a_sequence_counts_the_pictures_of_its_track() {
   let found = specs(&file);
   assert_eq!(found.media_type, MediaType::Avif);
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.frames, facts.animated), (320, 24, true));
+  assert_eq!(
+    (facts.width, facts.frames, facts.animated),
+    (320.0, 24, true)
+  );
 }
 
 #[test]
@@ -255,7 +258,7 @@ fn a_head_that_holds_the_list_of_items_is_enough_for_a_still_picture() {
   };
   let enough = head(1024);
   assert_eq!(enough.needs, None);
-  assert_eq!(image_facts(enough).width, 1920);
+  assert_eq!(image_facts(enough).width, 1920.0);
   // A head that stops inside the list asks for the rest of it.
   let short = head(60);
   assert_eq!(short.facts, crate::Facts::None);
@@ -295,7 +298,7 @@ fn a_grid_that_says_nothing_of_its_color_has_the_color_of_its_tiles() {
     &[(b"dimg", 3, &[1, 2])],
   );
   let facts = image_facts(specs(&file));
-  assert_eq!((facts.width, facts.height), (4032, 3024));
+  assert_eq!((facts.width, facts.height), (4032.0, 3024.0));
   assert_eq!(
     (facts.color_space, facts.icc_profile.as_deref()),
     (ColorSpace::DisplayP3, Some("Display P3"))

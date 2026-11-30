@@ -132,6 +132,20 @@ export function wasmSuite(
       assert.equal(document.detail.pdf.isEncrypted, false);
     });
 
+    it(
+      "should give a drawing's size as it is stated, and not rounded",
+      {},
+      () => {
+        const small = picture(mimeTest.svgOf("5.55", "5.45"));
+        assert.deepEqual(
+          [small.mime, small.width, small.height, small.aspectRatio],
+          ["image/svg+xml", 5.55, 5.45, 5.55 / 5.45]
+        );
+        const inch = picture(mimeTest.svgOf("25.4mm", "1in"));
+        assert.deepEqual([inch.width, inch.height], [96, 96]);
+      }
+    );
+
     it("should tell a still picture from one that moves", {}, () => {
       assert.deepEqual(moves(mimeTest.pngOf()), ["image/png", 1, false]);
       assert.deepEqual(moves(mimeTest.pngOf(3)), ["image/apng", 3, true]);

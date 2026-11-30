@@ -468,8 +468,10 @@ impl From<mimedown::Xmp> for Xmp {
 /// What an image's header says of it. The fields are the columns of an image's metadata row.
 #[napi(object, object_from_js = false, use_nullable = true)]
 pub struct ImageFacts {
-  pub width: u32,
-  pub height: u32,
+  /// The size, in pixels. A whole number for every format but SVG, whose size is as its root
+  /// states it and is not rounded.
+  pub width: f64,
+  pub height: f64,
   /// How many frames the picture is made of: more than one for an animation, one for a
   /// still. An icon's sizes and a TIFF's pages are not frames; each is in its format's own
   /// detail. An animated JPEG XL says it moves and not how many frames it has, so it is one.

@@ -90,7 +90,7 @@ fn the_packed_header_gives_the_size() {
   let facts = image_facts(found);
   assert_eq!(
     (facts.width, facts.height, facts.frames, facts.animated),
-    (640, 480, 1, false)
+    (640.0, 480.0, 1, false)
   );
   assert_eq!(
     (facts.color_model, facts.color_space),
@@ -117,18 +117,21 @@ fn a_size_can_be_written_as_a_height_and_a_shape() {
     (facts.width, facts.height)
   };
   // In eighths, with the width equal to the height.
-  assert_eq!(sized(start().small(64, 1)), (64, 64));
+  assert_eq!(sized(start().small(64, 1)), (64.0, 64.0));
   // In eighths, with a width of its own.
-  assert_eq!(sized(start().small(64, 0).put(256 / 8 - 1, 5)), (256, 64));
+  assert_eq!(
+    sized(start().small(64, 0).put(256 / 8 - 1, 5)),
+    (256.0, 64.0)
+  );
   // In full, in each of the shapes the format has a number for.
   let shaped =
     |height: u32, shape: u32| sized(start().flag(false).way(1, height - 1, 13).put(shape, 3));
-  assert_eq!(shaped(100, 2), (120, 100));
-  assert_eq!(shaped(480, 3), (640, 480));
-  assert_eq!(shaped(100, 4), (150, 100));
-  assert_eq!(shaped(1080, 5), (1920, 1080));
-  assert_eq!(shaped(100, 6), (125, 100));
-  assert_eq!(shaped(100, 7), (200, 100));
+  assert_eq!(shaped(100, 2), (120.0, 100.0));
+  assert_eq!(shaped(480, 3), (640.0, 480.0));
+  assert_eq!(shaped(100, 4), (150.0, 100.0));
+  assert_eq!(shaped(1080, 5), (1920.0, 1080.0));
+  assert_eq!(shaped(100, 6), (125.0, 100.0));
+  assert_eq!(shaped(100, 7), (200.0, 100.0));
   // The other ways a side's number can be written: in nine bits, eighteen and thirty.
   assert_eq!(
     sized(
@@ -138,11 +141,11 @@ fn a_size_can_be_written_as_a_height_and_a_shape() {
         .put(0, 3)
         .way(2, 99_999, 18)
     ),
-    (100_000, 300)
+    (100_000.0, 300.0)
   );
   assert_eq!(
     sized(start().flag(false).way(3, 4_999_999, 30).put(1, 3)),
-    (5_000_000, 5_000_000)
+    (5_000_000.0, 5_000_000.0)
   );
 }
 
@@ -390,7 +393,7 @@ fn a_codestream_in_a_file_of_boxes_is_read_the_same() {
   assert_eq!(found.media_type, MediaType::Jxl);
   assert_eq!(found.warnings, Vec::<String>::new());
   let facts = image_facts(found);
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
   assert!(detail(&facts).container);
 }
 
@@ -415,7 +418,7 @@ fn a_codestream_kept_in_pieces_is_put_together() {
   ]
   .concat();
   let facts = image_facts(specs(&file));
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
 }
 
 #[test]
@@ -482,6 +485,6 @@ fn what_a_camera_wrote_down_and_the_file_keeps_compressed_is_not_read_and_says_s
   let facts = image_facts(found);
   assert_eq!(
     (facts.width, facts.height, facts.camera_make),
-    (640, 480, None)
+    (640.0, 480.0, None)
   );
 }

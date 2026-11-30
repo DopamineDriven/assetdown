@@ -217,6 +217,10 @@ export type ImageDetail =
 
 /** What an image's header says of it. The fields are the columns of an image's metadata row. */
 export interface ImageFacts {
+  /**
+   * The size, in pixels. A whole number for every format but SVG, whose size is as its root
+   * states it and is not rounded.
+   */
   width: number
   height: number
   /**

@@ -9,7 +9,7 @@ fn an_image_is_named_and_its_facts_are_read() {
   let Facts::Image(facts) = &found.facts else {
     panic!("no image facts: {found:?}");
   };
-  assert_eq!((facts.width, facts.height), (640, 480));
+  assert_eq!((facts.width, facts.height), (640.0, 480.0));
 }
 
 #[test]

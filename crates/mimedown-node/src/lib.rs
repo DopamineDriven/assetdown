@@ -111,19 +111,31 @@ fn read_pieces<T>(
   Ok(read(&source))
 }
 
-/// The pieces of a file read where they lie in the caller's buffers.
+/// The start of a file that a `MimeDown` holds, when one does, and then the pieces given.
+fn after<'a>(held: Option<&'a [u8]>, pieces: Vec<mimedown::Piece<'a>>) -> Vec<mimedown::Piece<'a>> {
+  held
+    .map(|bytes| mimedown::Piece { offset: 0, bytes })
+    .into_iter()
+    .chain(pieces)
+    .collect()
+}
+
+/// The pieces of a file read where they lie in the caller's buffers, after what is held of it.
 fn from_pieces<T>(
+  held: Option<&[u8]>,
   pieces: &[Piece],
   size: Option<f64>,
   read: impl FnOnce(&mimedown::Source<'_>) -> T,
 ) -> Result<T> {
   let (pieces, size) = placed(pieces, size)?;
-  read_pieces(&pieces, size, read)
+  read_pieces(&after(held, pieces), size, read)
 }
 
 /// The pieces of a file copied out of the caller's buffers, so that they can cross to another
 /// thread: where each starts and its bytes, and the file's size when it is known.
 pub struct Kept {
+  /// The start of the file, where a `MimeDown` holds it: shared with it, and not copied again.
+  held: Option<Arc<Vec<u8>>>,
   pieces: Vec<(u64, Vec<u8>)>,
   size: Option<u64>,
 }
@@ -131,10 +143,12 @@ pub struct Kept {
 impl Kept {
   /// The pieces are checked here, on the JS thread and before they are copied, so that what
   /// is wrong with them is thrown where they were passed and not from a promise.
-  fn new(pieces: &[Piece], size: Option<f64>) -> Result<Self> {
+  fn new(held: Option<&Arc<Vec<u8>>>, pieces: &[Piece], size: Option<f64>) -> Result<Self> {
     let (pieces, size) = placed(pieces, size)?;
-    read_pieces(&pieces, size, |_| ())?;
+    let start = held.map(|bytes| bytes.as_slice());
+    read_pieces(&after(start, pieces.clone()), size, |_| ())?;
     Ok(Kept {
+      held: held.map(Arc::clone),
       pieces: pieces
         .iter()
         .map(|piece| (piece.offset, piece.bytes.to_vec()))
@@ -144,7 +158,7 @@ impl Kept {
   }
 
   fn read<T>(&self, read: impl FnOnce(&mimedown::Source<'_>) -> T) -> Result<T> {
-    let pieces: Vec<mimedown::Piece<'_>> = self
+    let pieces = self
       .pieces
       .iter()
       .map(|(offset, bytes)| mimedown::Piece {
@@ -152,7 +166,8 @@ impl Kept {
         bytes,
       })
       .collect();
-    read_pieces(&pieces, self.size, read)
+    let start = self.held.as_deref().map(Vec::as_slice);
+    read_pieces(&after(start, pieces), self.size, read)
   }
 }
 
@@ -452,7 +467,7 @@ pub fn sniff_from_ranges(
   options: Option<Options>,
 ) -> Result<Sniffed> {
   let said = Said::new(options);
-  from_pieces(&pieces, size, |source| {
+  from_pieces(None, &pieces, size, |source| {
     mimedown::sniff_with(source, said.options()).into()
   })
 }
@@ -464,7 +479,7 @@ pub fn sniff_from_ranges_async(
   options: Option<Options>,
 ) -> Result<AsyncTask<SniffRangesTask>> {
   Ok(AsyncTask::new(SniffRangesTask {
-    kept: Kept::new(&pieces, size)?,
+    kept: Kept::new(None, &pieces, size)?,
     said: Said::new(options),
   }))
 }
@@ -493,7 +508,7 @@ pub fn specs_from_ranges(
   options: Option<Options>,
 ) -> Result<Specs> {
   let said = Said::new(options);
-  from_pieces(&pieces, size, |source| {
+  from_pieces(None, &pieces, size, |source| {
     mimedown::specs_with(source, said.options()).into()
   })
 }
@@ -505,7 +520,7 @@ pub fn specs_from_ranges_async(
   options: Option<Options>,
 ) -> Result<AsyncTask<SpecsRangesTask>> {
   Ok(AsyncTask::new(SpecsRangesTask {
-    kept: Kept::new(&pieces, size)?,
+    kept: Kept::new(None, &pieces, size)?,
     said: Said::new(options),
   }))
 }
@@ -614,7 +629,7 @@ pub fn keyframes_async(data: &[u8]) -> AsyncTask<KeyframesTask> {
 
 // ── A file held for more than one question ──────────────────────────────────────────────────
 
-/// A whole file, copied once and kept, for asking more than one thing of it.
+/// A file, or the start of one, copied once and kept, for asking more than one thing of it.
 #[napi]
 pub struct MimeDown {
   bytes: Arc<Vec<u8>>,
@@ -702,5 +717,58 @@ impl MimeDown {
     AsyncTask::new(KeyframesTask {
       bytes: Arc::clone(&self.bytes),
     })
+  }
+
+  // The file from more than the bytes held. What is held is read as the start of the file, and
+  // the pieces as the rest of it: the head is held once, and only what an answer's `needs`
+  // asks for is passed after it. A piece that covers bytes already held has to agree with them.
+
+  /// What the file is, from the bytes held as its start and these pieces of the rest. `size`
+  /// is the file's whole size, when it is known.
+  #[napi]
+  pub fn sniff_from_ranges(
+    &self,
+    pieces: Option<Vec<Piece>>,
+    size: Option<f64>,
+  ) -> Result<Sniffed> {
+    let pieces = pieces.unwrap_or_default();
+    from_pieces(Some(self.bytes.as_slice()), &pieces, size, |source| {
+      mimedown::sniff_with(source, self.said.options()).into()
+    })
+  }
+
+  #[napi]
+  pub fn sniff_from_ranges_async(
+    &self,
+    pieces: Option<Vec<Piece>>,
+    size: Option<f64>,
+  ) -> Result<AsyncTask<SniffRangesTask>> {
+    Ok(AsyncTask::new(SniffRangesTask {
+      kept: Kept::new(Some(&self.bytes), &pieces.unwrap_or_default(), size)?,
+      said: self.said.clone(),
+    }))
+  }
+
+  /// What the file is and says of itself, from the bytes held as its start and these pieces of
+  /// the rest. An answer whose `needs` is not `null` names the range that would complete it:
+  /// fetch that range and ask again with every piece fetched so far.
+  #[napi]
+  pub fn specs_from_ranges(&self, pieces: Option<Vec<Piece>>, size: Option<f64>) -> Result<Specs> {
+    let pieces = pieces.unwrap_or_default();
+    from_pieces(Some(self.bytes.as_slice()), &pieces, size, |source| {
+      mimedown::specs_with(source, self.said.options()).into()
+    })
+  }
+
+  #[napi]
+  pub fn specs_from_ranges_async(
+    &self,
+    pieces: Option<Vec<Piece>>,
+    size: Option<f64>,
+  ) -> Result<AsyncTask<SpecsRangesTask>> {
+    Ok(AsyncTask::new(SpecsRangesTask {
+      kept: Kept::new(Some(&self.bytes), &pieces.unwrap_or_default(), size)?,
+      said: self.said.clone(),
+    }))
   }
 }

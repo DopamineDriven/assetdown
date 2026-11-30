@@ -4,7 +4,7 @@
 /** The WASI flavor this loader instantiates. */
 export declare const __napiBindingTarget: 'wasm32-wasip1'
 
-/** A whole file, copied once and kept, for asking more than one thing of it. */
+/** A file, or the start of one, copied once and kept, for asking more than one thing of it. */
 export declare class MimeDown {
   constructor(data: Uint8Array, options?: Options | undefined | null)
   get byteSize(): number
@@ -18,6 +18,19 @@ export declare class MimeDown {
   posterAsync(options?: PosterOptions | undefined | null): Promise<PosterOutcome>
   keyframes(): KeyframesOutcome
   keyframesAsync(): Promise<KeyframesOutcome>
+  /**
+   * What the file is, from the bytes held as its start and these pieces of the rest. `size`
+   * is the file's whole size, when it is known.
+   */
+  sniffFromRanges(pieces?: Array<Piece> | undefined | null, size?: number | undefined | null): Sniffed
+  sniffFromRangesAsync(pieces?: Array<Piece> | undefined | null, size?: number | undefined | null): Promise<Sniffed>
+  /**
+   * What the file is and says of itself, from the bytes held as its start and these pieces of
+   * the rest. An answer whose `needs` is not `null` names the range that would complete it:
+   * fetch that range and ask again with every piece fetched so far.
+   */
+  specsFromRanges(pieces?: Array<Piece> | undefined | null, size?: number | undefined | null): Specs
+  specsFromRangesAsync(pieces?: Array<Piece> | undefined | null, size?: number | undefined | null): Promise<Specs>
 }
 
 /** What an audio file says of itself. */

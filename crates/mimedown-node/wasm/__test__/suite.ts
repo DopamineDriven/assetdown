@@ -230,6 +230,30 @@ export function wasmSuite(
         assert.deepEqual(held.specs(), specs(illustrator));
         assert.deepEqual(await held.specsAsync(), specs(illustrator));
         assert.deepEqual(await held.keyframesAsync(), held.keyframes());
+        // What it holds is read as the start of a file, and pieces as the rest of it.
+        const size = illustrator.byteLength;
+        const head = [{ offset: 0, bytes: illustrator.subarray(0, 1024) }];
+        const start = new MimeDown(illustrator.subarray(0, 1024));
+        const short = specsFromRanges(head, size);
+        assert.ok(short.needs !== null);
+        assert.deepEqual(start.specsFromRanges([], size), short);
+        assert.deepEqual(await start.specsFromRangesAsync([], size), short);
+        assert.deepEqual(
+          await start.sniffFromRangesAsync([], size),
+          sniffFromRanges(head, size)
+        );
+        assert.deepEqual(start.sniffFromRanges(), sniffFromRanges(head));
+        const { offset, length } = short.needs;
+        const rest = [
+          { offset, bytes: illustrator.subarray(offset, offset + length) }
+        ];
+        assert.deepEqual(
+          await start.specsFromRangesAsync(rest, size),
+          specs(illustrator)
+        );
+        assert.throws(() => start.specsFromRangesAsync([], 4), {
+          code: "InvalidArg"
+        });
       }
     );
 

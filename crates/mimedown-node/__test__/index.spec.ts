@@ -258,6 +258,79 @@ describe("the promise of an answer from ranges", () => {
   );
 
   it(
+    "should read what the class holds as the start of a file, and pieces as the rest",
+    {},
+    async () => {
+      const size = file.byteLength;
+      const head = [{ offset: 0, bytes: file.subarray(0, 1024) }];
+      const held = new MimeDown(file.subarray(0, 1024));
+      // The head alone stops short, and says what it needs, as the verb of this name does.
+      const short = specsFromRanges(head, size);
+      assert.ok(short.needs !== null);
+      assert.deepEqual(held.specsFromRanges([], size), short);
+      assert.deepEqual(await held.specsFromRangesAsync([], size), short);
+      assert.deepEqual(
+        held.sniffFromRanges([], size),
+        sniffFromRanges(head, size)
+      );
+      assert.deepEqual(
+        await held.sniffFromRangesAsync([], size),
+        sniffFromRanges(head, size)
+      );
+      // With no pieces and no size said at all, it is still the head's answer.
+      assert.deepEqual(
+        await held.specsFromRangesAsync(),
+        specsFromRanges(head)
+      );
+      // Then the range it asked for, and the answer is the whole file's.
+      const { offset, length } = short.needs;
+      const rest = [{ offset, bytes: file.subarray(offset, offset + length) }];
+      assert.deepEqual(held.specsFromRanges(rest, size), specs(file));
+      assert.deepEqual(
+        await held.specsFromRangesAsync(rest, size),
+        specs(file)
+      );
+      // The head passed again among the pieces changes nothing, and a whole file needs none.
+      assert.deepEqual(
+        await held.specsFromRangesAsync([...head, ...rest], size),
+        specs(file)
+      );
+      assert.deepEqual(
+        await new MimeDown(file).specsFromRangesAsync([], size),
+        specs(file)
+      );
+      // What was said when the bytes were taken is heard here. The size says that these few
+      // bytes are all of the file: without it more is asked for before text is called text.
+      const source = Buffer.from("fn main() {\n  let words = 3;\n}\n");
+      const named = new MimeDown(source, { fileName: "main.rs" });
+      const whole = await named.specsFromRangesAsync([], source.byteLength);
+      assert.deepEqual([whole.mime, whole.evidence], ["text/rust", "fileName"]);
+      assert.notEqual((await named.specsFromRangesAsync()).needs, null);
+    }
+  );
+
+  it(
+    "should refuse what is wrong between the class and its pieces where they are passed",
+    {},
+    () => {
+      const held = new MimeDown(file.subarray(0, 1024));
+      const wrong = { code: "InvalidArg" };
+      // A piece that says where it is with something other than a whole number.
+      assert.throws(
+        () => held.specsFromRangesAsync([{ offset: -1, bytes: file }]),
+        wrong
+      );
+      // More bytes held than the file is said to have.
+      assert.throws(() => held.sniffFromRangesAsync([], 4), wrong);
+      assert.throws(() => held.sniffFromRanges([], 4), wrong);
+      // A piece that covers bytes already held, and differs from them.
+      const other = [{ offset: 0, bytes: Buffer.alloc(16) }];
+      assert.throws(() => held.specsFromRanges(other), wrong);
+      assert.throws(() => held.specsFromRangesAsync(other), wrong);
+    }
+  );
+
+  it(
     "should refuse what is wrong with the pieces where they are passed",
     {},
     () => {

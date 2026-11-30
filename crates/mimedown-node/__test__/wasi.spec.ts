@@ -147,6 +147,16 @@ describe("wasm32-wasi build", { skip }, () => {
         await specsFromRangesAsync(head, size),
         specsFromRanges(head, size)
       );
+      // And from the class, which holds the head and is passed whatever else was fetched.
+      const start = new MimeDown(illustrator.subarray(0, 1024));
+      assert.deepEqual(
+        await start.specsFromRangesAsync([], size),
+        specsFromRanges(head, size)
+      );
+      assert.deepEqual(
+        start.sniffFromRanges([], size),
+        sniffFromRanges(head, size)
+      );
       // And the tables, which read no file.
       assert.deepEqual(await mediaTypesOfAsync("jpg"), mediaTypesOf("jpg"));
       assert.deepEqual(

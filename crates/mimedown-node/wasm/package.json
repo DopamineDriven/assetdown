@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/mimedown-wasm",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Rust-powered MIME sniffing and media facts as WebAssembly, for Node, browsers, and edge runtimes",
   "keywords": [
     "N-API",

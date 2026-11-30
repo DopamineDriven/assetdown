@@ -127,7 +127,7 @@ This entry takes a `WebAssembly.Module` and reads no file, which is what a runti
 | `waveform`                                                     | The shape of the sound in an audio file or a film: the least, the greatest, the peak, and the RMS of each channel, and one envelope across them, as typed arrays                       |
 | `poster`                                                       | A still from a film: one keyframe, decoded and written as a JPEG, a PNG, or a WebP                                                                                                     |
 | `keyframes`                                                    | Where a film's keyframes are. Nothing is decoded                                                                                                                                       |
-| `new MimeDown(bytes)`                                          | A file copied once and kept, to ask more than one thing of                                                                                                                             |
+| `new MimeDown(bytes)`                                          | A file, or the start of one, copied once and kept, to ask more than one thing of; its `FromRanges` methods read what it holds as the start, and pieces as the rest                     |
 | `mediaTypesOf`, `mediaTypeOfPath`, `extensionsOf`, `builtWith` | The tables between a type and its extensions, and which parsers the build has: here, all four                                                                                          |
 
 Every verb has an `Async` twin that returns a promise, the tables included, and so has each method of `MimeDown`.

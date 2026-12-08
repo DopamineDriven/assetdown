@@ -376,3 +376,346 @@ fn every_painted_image_has_its_placement_beside_its_box() {
   let lies: Vec<Lie> = native.placements.iter().map(Placement::lie).collect();
   assert_eq!(lies, [Lie::AsKept, Lie::Turned(180)]);
 }
+
+/// The page of `doc_with_content` with `/F1` given this encoding, and a `/ToUnicode` map when
+/// one is passed.
+fn doc_with_encoding(
+  ops: Vec<Operation>,
+  encoding: Dictionary,
+  to_unicode: Option<&str>,
+) -> (Document, ObjectId) {
+  let (mut doc, page) = doc_with_content(ops);
+  let map =
+    to_unicode.map(|cmap| doc.add_object(Stream::new(dictionary! {}, cmap.as_bytes().to_vec())));
+  let font = doc
+    .objects
+    .values_mut()
+    .find_map(|object| match object {
+      Object::Dictionary(dict) if dict.has(b"BaseFont") => Some(dict),
+      _ => None,
+    })
+    .expect("the page's font");
+  font.set("Encoding", encoding);
+  if let Some(map) = map {
+    font.set("ToUnicode", Object::Reference(map));
+  }
+  (doc, page)
+}
+
+fn lines_of(doc: &Document, page: ObjectId) -> Vec<String> {
+  page_layout(doc, 1, page)
+    .lines
+    .into_iter()
+    .map(|line| line.text)
+    .collect()
+}
+
+#[test]
+fn a_character_kept_at_the_code_a_space_usually_has_is_read_as_what_it_is() {
+  // A font that keeps the digit one at code 32, where most fonts keep a space.
+  let one_at_32 = || {
+    dictionary! {
+      "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+      "Differences" => vec![32.into(), Object::Name(b"one".to_vec())],
+    }
+  };
+  let amounts = || {
+    [
+      text_ops(14.0, 72.0, 700.0, "3,2 6.75"),
+      text_ops(14.0, 72.0, 670.0, " 9.08"),
+      text_ops(14.0, 72.0, 640.0, "4. 250"),
+    ]
+    .concat()
+  };
+  let (doc, page) = doc_with_encoding(amounts(), one_at_32(), None);
+  assert_eq!(lines_of(&doc, page), ["3,216.75", "19.08", "4.1250"]);
+
+  // The font's own map to Unicode says the same of that code, and is believed the same.
+  let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+    1 begincodespacerange\n<00> <FF>\nendcodespacerange\n\
+    1 beginbfchar\n<20> <0031>\nendbfchar\nendcmap\nend\nend";
+  let (doc, page) = doc_with_encoding(amounts(), one_at_32(), Some(cmap));
+  assert_eq!(lines_of(&doc, page), ["3,216.75", "19.08", "4.1250"]);
+
+  // In a font that keeps a space there, it is a space still, and parts two words.
+  let (doc, page) = doc_with_content(text_ops(14.0, 72.0, 700.0, "Total Due"));
+  let words: Vec<String> = page_layout(&doc, 1, page)
+    .words
+    .into_iter()
+    .map(|word| word.text)
+    .collect();
+  assert_eq!(words, ["Total", "Due"]);
+}
+
+#[test]
+fn a_word_drawn_as_two_text_objects_is_one_word_where_they_adjoin() {
+  // "Supplier" as "S" and then "upplier", each in a text object of its own. A capital S in
+  // Helvetica is 667 thousandths of the size wide.
+  let c = 0.667 * 14.0;
+  let pieces = |second_at: f64, y: f64| {
+    [
+      text_ops(14.0, 72.0, y, "S"),
+      text_ops(14.0, second_at, y, "upplier"),
+    ]
+    .concat()
+  };
+  // Each piece inside a saved and restored graphics state of its own, as some writers do it.
+  let kept_apart = [
+    vec![op("q", vec![])],
+    text_ops(14.0, 72.0, 610.0, "S"),
+    vec![op("Q", vec![]), op("q", vec![])],
+    text_ops(14.0, 72.0 + c, 610.0, "upplier"),
+    vec![op("Q", vec![])],
+  ]
+  .concat();
+  let ops = [
+    // The second begins exactly where the first ends, half a point over it, and half a point
+    // clear of it: the rounding a writer leaves.
+    pieces(72.0 + c, 700.0),
+    pieces(72.0 + c - 0.5, 670.0),
+    pieces(72.0 + c + 0.5, 640.0),
+    kept_apart,
+  ]
+  .concat();
+  let (doc, page) = doc_with_content(ops);
+  assert_eq!(lines_of(&doc, page), ["Supplier"; 4]);
+}
+
+#[test]
+fn words_drawn_as_text_objects_of_their_own_stay_two_words() {
+  // A writer that places each word itself leaves the space between two as a distance, and
+  // never as a character. "Total" in Helvetica is 2,223 thousandths of the size wide.
+  let total = 2.223 * 14.0;
+  // The space of a narrow face, a fifth of the size; and a tight one, an eighth.
+  for space in [0.2, 0.125] {
+    let ops = [
+      text_ops(14.0, 72.0, 700.0, "Total"),
+      text_ops(14.0, 72.0 + total + space * 14.0, 700.0, "Due"),
+    ]
+    .concat();
+    let (doc, page) = doc_with_content(ops);
+    assert_eq!(lines_of(&doc, page), ["Total Due"], "a space of {space}");
+  }
+  // The same two a line apart are two lines.
+  let ops = [
+    text_ops(14.0, 72.0, 700.0, "Total"),
+    text_ops(14.0, 72.0 + total, 684.0, "Due"),
+  ]
+  .concat();
+  let (doc, page) = doc_with_content(ops);
+  assert_eq!(lines_of(&doc, page), ["Total", "Due"]);
+}
+
+/// Three lines, each drawn through the text matrix `a b c d` at the place `at` gives for it.
+fn turned_lines(matrix: [i64; 4], at: impl Fn(i64) -> (i64, i64)) -> Vec<Operation> {
+  let said = [
+    "Delivery Note 60418",
+    "Packed in Crate Seven",
+    "Balance Owing 2,904.15",
+  ];
+  let [a, b, c, d] = matrix;
+  said
+    .iter()
+    .zip(0..)
+    .flat_map(|(text, line)| {
+      let (x, y) = at(line);
+      vec![
+        op("BT", vec![]),
+        op("Tf", vec!["F1".into(), 12.into()]),
+        op(
+          "Tm",
+          vec![a.into(), b.into(), c.into(), d.into(), x.into(), y.into()],
+        ),
+        op("Tj", vec![Object::string_literal(*text)]),
+        op("ET", vec![]),
+      ]
+    })
+    .collect()
+}
+
+#[test]
+fn text_that_runs_up_down_or_backwards_is_read_the_way_it_runs() {
+  type Place = fn(i64) -> (i64, i64);
+  // Up the page, each line further right; down it, each further left; and upside down, each
+  // further up. What turn of the page stands each upright is the last of the three.
+  let cases: [([i64; 4], Place, u32); 3] = [
+    ([0, 1, -1, 0], |line| (100 + 24 * line, 100), 90),
+    ([0, -1, 1, 0], |line| (500 - 24 * line, 700), 270),
+    ([-1, 0, 0, -1], |line| (540, 100 + 24 * line), 180),
+  ];
+  for (matrix, at, turn) in cases {
+    // What the page says of how it is shown is reported beside it, and changes nothing.
+    for rotate in [0, 90, 270] {
+      let (mut doc, page) = doc_with_content(turned_lines(matrix, at));
+      if let Some(Object::Dictionary(p)) = doc.objects.get_mut(&page) {
+        p.set("Rotate", rotate);
+      }
+      let l = page_layout(&doc, 1, page);
+      assert_eq!(
+        l.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+        [
+          "Delivery Note 60418",
+          "Packed in Crate Seven",
+          "Balance Owing 2,904.15"
+        ],
+        "through {matrix:?} on a page shown turned by {rotate}"
+      );
+      assert_eq!((l.content_rotation, l.rotate), (turn, rotate as u32));
+      let sides = match turn {
+        180 => (612.0, 792.0),
+        _ => (792.0, 612.0),
+      };
+      assert_eq!((l.width, l.height), sides);
+      assert!(l.warnings.is_empty());
+    }
+  }
+}
+
+#[test]
+fn a_page_of_turned_text_is_given_in_the_frame_it_reads_upright_in() {
+  let (doc, page) = doc_with_content(turned_lines([0, 1, -1, 0], |line| (100 + 24 * line, 100)));
+  let l = page_layout(&doc, 1, page);
+  // The page is turned a quarter clockwise about its box, which is 612 across: what began 100
+  // up the page begins 100 across it, and what stood 100 across stands 100 from the top.
+  // D e l i v e r y = 722 + 556 + 222 + 222 + 500 + 556 + 333 + 500 = 3611 / 1000 * 12
+  let first = &l.words[0];
+  assert_eq!(first.text, "Delivery");
+  assert!(close(first.x0, 100.0));
+  assert!(close(first.x1, 100.0 + 3.611 * 12.0));
+  assert!(close(first.y0, 512.0 - 0.207 * 12.0));
+  assert!(close(first.y1, 512.0 + 0.718 * 12.0));
+  assert_eq!(first.font_size, Some(12.0));
+  // Each line is 24 below the one before it.
+  assert!(close(l.lines[0].y0 - l.lines[1].y0, 24.0));
+  assert!(close(l.lines[1].y0 - l.lines[2].y0, 24.0));
+}
+
+#[test]
+fn a_turned_label_among_upright_text_is_a_word_where_it_stands() {
+  let mut ops = text_ops(12.0, 72.0, 700.0, "Invoice 4711");
+  ops.extend(text_ops(12.0, 72.0, 676.0, "Total Due 2,904.15"));
+  ops.extend([
+    op("BT", vec![]),
+    op("Tf", vec!["F1".into(), 12.into()]),
+    op(
+      "Tm",
+      vec![
+        0.into(),
+        1.into(),
+        (-1).into(),
+        0.into(),
+        40.into(),
+        300.into(),
+      ],
+    ),
+    op("Tj", vec![Object::string_literal("Confidential")]),
+    op("ET", vec![]),
+  ]);
+  let (doc, page) = doc_with_content(ops);
+  let l = page_layout(&doc, 1, page);
+  // Most of the page reads as it is, so the page is left as it is.
+  assert_eq!((l.content_rotation, l.width, l.height), (0, 612.0, 792.0));
+  assert_eq!(
+    l.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+    ["Invoice 4711", "Total Due 2,904.15", "Confidential"]
+  );
+  assert!(close(l.words[0].x0, 72.0), "the rest stays where it was");
+  // The label is one word, standing on its side: as tall as it is long, and as wide as a line.
+  // C o n f i d e n t i a l = 5280 / 1000 * 12
+  let label = &l.words[5];
+  assert_eq!(label.text, "Confidential");
+  assert!(close(label.y0, 300.0) && close(label.y1, 300.0 + 5.28 * 12.0));
+  assert!(close(label.x0, 40.0 - 0.718 * 12.0) && close(label.x1, 40.0 + 0.207 * 12.0));
+}
+
+/// One line of text drawn through the text matrix `a b c d` from the place given.
+fn turned_text(matrix: [i64; 4], x: f64, y: f64, text: &str) -> Vec<Operation> {
+  let [a, b, c, d] = matrix;
+  vec![
+    op("BT", vec![]),
+    op("Tf", vec!["F1".into(), 12.into()]),
+    op(
+      "Tm",
+      vec![a.into(), b.into(), c.into(), d.into(), x.into(), y.into()],
+    ),
+    op("Tj", vec![Object::string_literal(text)]),
+    op("ET", vec![]),
+  ]
+}
+
+#[test]
+fn text_that_runs_another_way_than_its_page_makes_lines_of_its_own() {
+  // The note is as long on its side as the same words are set across a page.
+  let (across, page) = doc_with_content(text_ops(12.0, 72.0, 700.0, "Terms overleaf apply here"));
+  let across = &page_layout(&across, 1, page).lines[0];
+  let note = across.x1 - across.x0;
+  // A note in the margin that runs up the page, and one that runs down it. The foot of each is
+  // level with the line of the page beside it, where a word on its side would be taken for a
+  // word of that line.
+  for (matrix, begins, foot) in [
+    ([0, 1, -1, 0], 300.0, 300.0),
+    ([0, -1, 1, 0], 500.0, 500.0 - note),
+  ] {
+    let mut ops = text_ops(12.0, 72.0, 700.0, "Invoice 4711");
+    ops.extend(text_ops(12.0, 72.0, foot, "Total Due 2,904.15"));
+    ops.extend(turned_text(
+      matrix,
+      40.0,
+      begins,
+      "Terms overleaf apply here",
+    ));
+    let (doc, page) = doc_with_content(ops);
+    let l = page_layout(&doc, 1, page);
+    assert_eq!(l.content_rotation, 0);
+    // The page's own lines come first, and then what runs another way, read the way it runs.
+    assert_eq!(
+      l.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+      [
+        "Invoice 4711",
+        "Total Due 2,904.15",
+        "Terms overleaf apply here"
+      ],
+      "through {matrix:?}"
+    );
+    let line = &l.lines[2];
+    assert_eq!((line.first_word, line.word_count), (5, 4));
+    assert!(l.words[5..].iter().all(|word| word.line == 2));
+    assert_eq!(
+      l.words[..5].iter().map(|w| w.line).collect::<Vec<_>>(),
+      [0, 0, 1, 1, 1]
+    );
+    // The line is where it stands on the page: on its side, as tall as the note is long.
+    assert!(
+      close(line.y0, foot) && close(line.y1, foot + note),
+      "through {matrix:?}: from {} to {}, and not from {foot} to {}",
+      line.y0,
+      line.y1,
+      foot + note
+    );
+    assert!(line.x1 - line.x0 < 12.0);
+  }
+}
+
+#[test]
+fn a_page_of_turned_text_keeps_what_runs_across_it_in_lines_of_its_own() {
+  // Three lines up the page, and a stamp of two words across it.
+  let mut ops = turned_lines([0, 1, -1, 0], |line| (100 + 24 * line, 100));
+  ops.extend(text_ops(12.0, 300.0, 700.0, "Received Stamp"));
+  let (doc, page) = doc_with_content(ops);
+  let l = page_layout(&doc, 1, page);
+  assert_eq!(l.content_rotation, 90);
+  assert_eq!(
+    l.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+    [
+      "Delivery Note 60418",
+      "Packed in Crate Seven",
+      "Balance Owing 2,904.15",
+      "Received Stamp"
+    ]
+  );
+  // The stamp is given in the page's frame, where it is on its side: what was 300 across
+  // the page is 300 from the top, and what was 700 up it is 700 across.
+  let stamp = &l.lines[3];
+  assert!(close(stamp.x0, 700.0 - 0.207 * 12.0) && close(stamp.x1, 700.0 + 0.718 * 12.0));
+  assert!(close(stamp.y1, 612.0 - 300.0));
+}

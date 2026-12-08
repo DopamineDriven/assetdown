@@ -172,6 +172,47 @@ describe("layoutWithOcr", () => {
     assert.ok(t.at(page.lines, 0).text.toLowerCase().includes("scanned"));
   });
   it(
+    "should let the caller set how thin a reading is before Auto renders the page",
+    {},
+    () => {
+      // A scan is read from its own picture, and Auto as it is usually set leaves it at that.
+      const usual = new PdfDown(rotated).layoutWithOcr();
+      assert.equal(t.at(usual, 0).source, "Ocr");
+      // Thresholds that no reading can fall below change nothing.
+      assert.deepEqual(
+        new PdfDown(rotated).layoutWithOcr({
+          renderBelowConfidence: 0,
+          renderBelowWords: 0
+        }),
+        usual
+      );
+      // They are Auto's alone: a mode that never renders does not hear them.
+      const never = new PdfDown(rotated).layoutWithOcr({ render: "Never" });
+      assert.deepEqual(
+        new PdfDown(rotated).layoutWithOcr({
+          render: "Never",
+          renderBelowWords: 1_000_000
+        }),
+        never
+      );
+      if (!capabilities().render) return;
+      // A threshold every reading falls below has the page rendered and read again. The
+      // reading that scores better is the one kept, so what comes back is never the worse.
+      const sure = (pages: typeof usual) =>
+        t
+          .at(pages, 0)
+          .words.reduce((sum, word) => sum + (word.confidence ?? 0), 0);
+      for (const thin of [
+        { renderBelowWords: 1_000_000 },
+        { renderBelowConfidence: 1 }
+      ]) {
+        const again = new PdfDown(rotated).layoutWithOcr(thin);
+        assert.ok(sure(again) >= sure(usual));
+        assert.ok(["Ocr", "Rendered"].includes(t.at(again, 0).source));
+      }
+    }
+  );
+  it(
     "should keep native words beside the OCR words on a hybrid page",
     {},
     () => {

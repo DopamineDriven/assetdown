@@ -10,10 +10,11 @@ pub(crate) mod words;
 use crate::images::get_inherited_resources;
 use crate::meta::get_inherited_page_box;
 use contentdown::{FontMeta, Word};
-use contentdown::{PageLayout, TextSource};
+use contentdown::{PageLayout, TextLine, TextSource, TextWord};
 use interpreter::{Interpreter, Matrix};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use rayon::prelude::*;
+use words::Run;
 
 /// Per-page bound on decoded content-stream bytes.
 const MAX_CONTENT_BYTES: usize = 64 * 1024 * 1024;
@@ -75,6 +76,10 @@ pub fn page_geometry(doc: &Document, page_id: ObjectId) -> PageGeometry {
 /// Native layout of one page: glyph positions from the content stream.
 /// A page's native layout together with the raw words and font metadata the lines were
 /// clustered from, so an OCR tier can merge its own words in and re-cluster once.
+///
+/// Everything here is in user space, the page as it is kept, whichever way its text runs: that
+/// is the frame an OCR tier places its own words in. [`NativeLayout::upright`] gives the page
+/// as it reads.
 pub struct NativeLayout {
   pub layout: PageLayout,
   pub words: Vec<Word>,
@@ -82,6 +87,158 @@ pub struct NativeLayout {
   /// How each of `layout.images` was painted, in the same order. An image's entry there is
   /// the box it fills, which does not say which way up it lies in it; this does.
   pub placements: Vec<Placement>,
+  /// The clockwise turn of the page, in degrees, that stands most of its text upright: 0 for a
+  /// page that reads as it is kept, and 90, 180, or 270 for one whose text runs up it,
+  /// backwards, or down it. It is the turn that the most characters of the page read at; where
+  /// two turns have as many, the lesser.
+  pub turn: u32,
+  /// The way each of `words` runs, in the same order.
+  runs: Vec<Run>,
+  /// The page box the page is turned about.
+  bbox: [f64; 4],
+}
+
+impl NativeLayout {
+  /// The page as it reads: in the frame turned by [`NativeLayout::turn`], with its lines made
+  /// there. A page that reads as it is kept comes back as it is.
+  pub fn upright(self) -> PageLayout {
+    let NativeLayout {
+      mut layout,
+      words,
+      fonts,
+      turn,
+      runs,
+      bbox,
+      ..
+    } = self;
+    if turn == 0 {
+      return layout;
+    }
+    for image in layout.images.iter_mut() {
+      let b = turn_box([image.x0, image.y0, image.x1, image.y1], turn, bbox);
+      (image.x0, image.y0, image.x1, image.y1) = (b[0], b[1], b[2], b[3]);
+    }
+    let (words, lines) = lines_as_they_run(&words, &runs, &fonts, turn, bbox);
+    layout.words = words;
+    layout.lines = lines;
+    layout.content_rotation = turn;
+    if turn == 90 || turn == 270 {
+      std::mem::swap(&mut layout.width, &mut layout.height);
+    }
+    layout
+  }
+}
+
+/// A user-space box re-expressed in the page frame turned `degrees` clockwise about the page
+/// box `bbox`: the box origin is kept and, for quarter turns, width and height swap.
+pub fn turn_box(b: [f64; 4], degrees: u32, bbox: [f64; 4]) -> [f64; 4] {
+  let [bx0, by0, bx1, by1] = bbox;
+  let (w, h) = (bx1 - bx0, by1 - by0);
+  let (x0, y0, x1, y1) = (b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0);
+  match degrees {
+    90 => [bx0 + y0, by0 + (w - x1), bx0 + y1, by0 + (w - x0)],
+    270 => [bx0 + (h - y1), by0 + x0, bx0 + (h - y0), by0 + x1],
+    180 => [
+      bx0 + (w - x1),
+      by0 + (h - y1),
+      bx0 + (w - x0),
+      by0 + (h - y0),
+    ],
+    _ => b,
+  }
+}
+
+/// A word stood upright: in the page frame turned by the turn its own text reads at, with the
+/// baseline its font gave it.
+fn stood(word: &Word, run: Run, bbox: [f64; 4]) -> Word {
+  let [bx0, by0, bx1, by1] = bbox;
+  let b = turn_box([word.x0, word.y0, word.x1, word.y1], run.turn, bbox);
+  Word {
+    x0: b[0],
+    y0: b[1],
+    x1: b[2],
+    y1: b[3],
+    baseline: match run.turn {
+      90 => by0 + (bx1 - run.base),
+      180 => by0 + (by1 - run.base),
+      270 => by0 + (run.base - bx0),
+      _ => run.base,
+    },
+    ..word.clone()
+  }
+}
+
+/// Words into lines, each among the words that run the way it does, and all of it given in
+/// the page frame turned by `frame`.
+///
+/// A line is made where its words read upright, as any line is, so a note that runs up the
+/// margin is a line read from its foot to its head, and a word of it is never taken for a word
+/// of the line of the page it stands beside. The lines of what runs the way the frame is
+/// turned come first, from the top down, and then the lines of what runs another way, a turn
+/// at a time, each in the order it reads in; those lie on their side in the frame.
+fn lines_as_they_run(
+  words: &[Word],
+  runs: &[Run],
+  fonts: &[FontMeta],
+  frame: u32,
+  bbox: [f64; 4],
+) -> (Vec<TextWord>, Vec<TextLine>) {
+  let mut out_words: Vec<TextWord> = Vec::new();
+  let mut out_lines: Vec<TextLine> = Vec::new();
+  let others = TURNS.into_iter().filter(|turn| *turn != frame);
+  for turn in std::iter::once(frame).chain(others) {
+    let own: Vec<usize> = (0..words.len().min(runs.len()))
+      .filter(|&at| runs[at].turn == turn)
+      .collect();
+    if own.is_empty() {
+      continue;
+    }
+    let upright = own
+      .iter()
+      .map(|&at| stood(&words[at], runs[at], bbox))
+      .collect();
+    let (mut made, mut lines, origins) = contentdown::words_to_lines_indexed(upright, fonts);
+    for (word, origin) in made.iter_mut().zip(&origins) {
+      let from = &words[own[*origin]];
+      let b = turn_box([from.x0, from.y0, from.x1, from.y1], frame, bbox);
+      (word.x0, word.y0, word.x1, word.y1) = (b[0], b[1], b[2], b[3]);
+      word.line += out_lines.len() as u32;
+    }
+    for line in lines.iter_mut() {
+      let its = &made[line.first_word as usize..][..line.word_count as usize];
+      line.x0 = its.iter().map(|word| word.x0).fold(f64::MAX, f64::min);
+      line.y0 = its.iter().map(|word| word.y0).fold(f64::MAX, f64::min);
+      line.x1 = its.iter().map(|word| word.x1).fold(f64::MIN, f64::max);
+      line.y1 = its.iter().map(|word| word.y1).fold(f64::MIN, f64::max);
+      line.first_word += out_words.len() as u32;
+    }
+    out_words.extend(made);
+    out_lines.extend(lines);
+  }
+  (out_words, out_lines)
+}
+
+/// The turns a page of text may read at.
+const TURNS: [u32; 4] = [0, 90, 180, 270];
+
+/// The turn that the most characters of these words read at; where two turns have as many, the
+/// lesser, so that a page reads as it is kept unless more of it reads another way.
+fn turn_of_most(words: &[Word], runs: &[Run]) -> u32 {
+  let said = |turn: u32| -> usize {
+    words
+      .iter()
+      .zip(runs)
+      .filter(|(_, run)| run.turn == turn)
+      .map(|(word, _)| word.text.chars().count())
+      .sum()
+  };
+  TURNS
+    .into_iter()
+    .fold((0, said(0)), |most, turn| match said(turn) > most.1 {
+      true => (turn, said(turn)),
+      false => most,
+    })
+    .0
 }
 
 /// How a painted image lies on its page.
@@ -182,7 +339,7 @@ pub fn native_layout(doc: &Document, page_num: u32, page_id: ObjectId) -> Native
     warnings: Vec::new(),
   };
 
-  let content = match doc.get_page_content_with_limit(page_id, MAX_CONTENT_BYTES) {
+  let content = match crate::streams::page_content(doc, page_id, MAX_CONTENT_BYTES) {
     Ok(c) => c,
     Err(e) => {
       layout
@@ -193,31 +350,45 @@ pub fn native_layout(doc: &Document, page_num: u32, page_id: ObjectId) -> Native
         words: Vec::new(),
         fonts: Vec::new(),
         placements: Vec::new(),
+        turn: 0,
+        runs: Vec::new(),
+        bbox: geo.bbox,
       };
     }
   };
   // Resources with page-tree inheritance; an empty dictionary when the page has none.
   let resources: Dictionary = get_inherited_resources(doc, page_id).unwrap_or_default();
 
+  layout.warnings.extend(
+    content
+      .unread
+      .iter()
+      .map(|what| format!("page {page_num}: {what}")),
+  );
   let mut interp = Interpreter::new(doc);
-  interp.run(&content, &resources, Matrix::IDENTITY);
+  interp.run(&content.bytes, &resources, Matrix::IDENTITY);
   let fonts = interp.font_metas();
-  let raw = words::glyphs_to_words(&interp.glyphs);
-  let (words, lines) = contentdown::words_to_lines(raw.clone(), &fonts);
+  let (raw, runs) = words::glyphs_to_words(&interp.glyphs);
+  let (words, lines) = lines_as_they_run(&raw, &runs, &fonts, 0, geo.bbox);
   layout.words = words;
   layout.lines = lines;
   layout.images = interp.images;
   layout.warnings.extend(interp.warnings);
   NativeLayout {
     layout,
+    turn: turn_of_most(&raw, &runs),
     words: raw,
     fonts,
     placements: interp.placements,
+    runs,
+    bbox: geo.bbox,
   }
 }
 
+/// A page from its own text, as it reads: in user space where its text runs across it, and
+/// otherwise in the frame its text reads upright in, which `content_rotation` names.
 pub fn page_layout(doc: &Document, page_num: u32, page_id: ObjectId) -> PageLayout {
-  native_layout(doc, page_num, page_id).layout
+  native_layout(doc, page_num, page_id).upright()
 }
 
 /// Native layout of every page, in page order.

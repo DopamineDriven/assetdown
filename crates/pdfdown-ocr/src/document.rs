@@ -8,7 +8,7 @@ use pdfdown::forms::{extract_forms, form_field_pages};
 use pdfdown::images::extract_images_raw;
 use pdfdown::meta::extract_metadata_with_form;
 
-use crate::ocr::{detect_headers_footers_ocr, extract_text_with_ocr};
+use crate::ocr::{Rendering, detect_headers_footers_ocr, extract_text_with_ocr};
 use crate::types::PdfDocumentOcr;
 
 pub fn extract_all_with_ocr(
@@ -18,7 +18,7 @@ pub fn extract_all_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: Rendering,
 ) -> PdfDocumentOcr {
   let (text, ((images, annotations), forms)) = rayon::join(
     || {

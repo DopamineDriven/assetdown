@@ -73,6 +73,7 @@
     "oxlint": "catalog:ox",
     "tinybench": "catalog:tiny",
     "tslib": "catalog:ts",
+    "tsrs": "catalog:tsrs",
     "tsx": "catalog:tsx",
     "typescript": "catalog:ts"
   },

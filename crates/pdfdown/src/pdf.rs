@@ -19,7 +19,7 @@ pub struct Pdf {
 
 impl Pdf {
   pub fn open(bytes: Vec<u8>) -> Result<Pdf, PdfError> {
-    let document = Document::load_mem(&bytes)?;
+    let document = crate::streams::load(&bytes)?;
     Ok(Pdf { document, bytes })
   }
 

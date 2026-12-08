@@ -78,6 +78,16 @@ pub struct OcrOptions {
   pub max_threads: Option<u32>,
   pub render: Option<RenderMode>,
   pub render_dpi: Option<u32>,
+  /// When `Auto` renders a page. A page is read from its own pictures first; with this given,
+  /// a page whose words have a mean confidence below it, from 0 to 1, is rendered and read
+  /// again, and the reading that scores better is kept. Not given, `Auto` renders only a page
+  /// drawn with paths whose reading falls below 0.3, and a page whose pictures read as nothing.
+  /// At 1 every page read from its pictures is rendered as well. Not used by `Never` or
+  /// `Always`.
+  pub render_below_confidence: Option<f64>,
+  /// The same, by the number of words: a page whose reading has fewer than this is rendered.
+  /// Not given: 3. Giving either of the two holds a page drawn any way at all to both.
+  pub render_below_words: Option<u32>,
   pub pdfium_path: Option<String>,
 }
 

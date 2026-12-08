@@ -10,14 +10,23 @@ fn page_filter_ocrs_only_the_listed_pages() {
   ))
   .unwrap();
   let doc = Document::load_mem(&bytes).unwrap();
-  let all = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 2, 150, 0, None);
+  let all = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 2, 150, Rendering::default(), None);
   assert!(all.len() >= 2);
   assert!(
     all.iter().all(|p| p.source == TextSource::Ocr),
     "{:?}",
     all.iter().map(|p| p.source).collect::<Vec<_>>()
   );
-  let first = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 2, 150, 0, Some(&[1]));
+  let first = extract_layout_with_ocr(
+    &doc,
+    &bytes,
+    "eng",
+    1,
+    2,
+    150,
+    Rendering::default(),
+    Some(&[1]),
+  );
   assert_eq!(first.len(), all.len());
   assert_eq!(first[0].source, TextSource::Ocr);
   assert!(!first[0].words.is_empty());

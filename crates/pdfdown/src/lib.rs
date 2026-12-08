@@ -18,6 +18,7 @@ pub mod meta;
 mod pdf;
 #[cfg(feature = "render")]
 pub mod render;
+mod streams;
 pub mod text;
 mod types;
 
@@ -25,6 +26,7 @@ pub use error::PdfError;
 // The readers take a `lopdf::Document`, so the crate that defines it is part of this one's API.
 pub use lopdf;
 pub use pdf::Pdf;
+pub use streams::load;
 #[cfg(feature = "render")]
 pub use types::RenderedPage;
 pub use types::{

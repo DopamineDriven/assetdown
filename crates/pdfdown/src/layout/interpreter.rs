@@ -5,7 +5,7 @@
 //! XObjects (ISO 32000-1 §8.4, §9.3, §9.4).
 
 use super::Placement;
-use super::fonts::{FontInfo, load_font};
+use super::fonts::{FontInfo, WidthSource, load_font};
 use contentdown::FontMeta;
 use contentdown::PlacedImage;
 use lopdf::content::Content;
@@ -17,6 +17,10 @@ const MAX_FORM_DEPTH: usize = 12;
 /// A `TJ` adjustment at least this large (in 1/1000 em, moving the pen
 /// backwards) is treated as a word gap even when no space glyph is shown.
 const TJ_WORD_GAP: f64 = 200.0;
+/// A baseline that leaves the way across the page, or the way up it, by no more than this
+/// fraction of its length runs that way: the slant a scanner leaves in a sheet fed a little
+/// crooked. Text set at more of a slant than that is taken as it lies.
+const SLANT: f64 = 0.1;
 
 /// Affine matrix `[a b c d e f]` in PDF order.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,6 +73,22 @@ impl Matrix {
   /// Length of the transformed unit vertical vector: the effective vertical scale.
   pub fn scale_y(self) -> f64 {
     (self.c * self.c + self.d * self.d).sqrt()
+  }
+
+  /// The clockwise turn of the page, in degrees, that stands text drawn through this matrix
+  /// upright: a quarter turn for text that runs up the page, a half for text that runs
+  /// backwards, and three quarters for text that runs down it. Text that runs to the right, and
+  /// text set at a slant, needs none.
+  pub fn turn(self) -> u32 {
+    let (across, up) = (self.a, self.b);
+    let length = across.hypot(up);
+    let nothing = |part: f64| part.abs() <= SLANT * length;
+    match (nothing(up), nothing(across)) {
+      (true, false) if across < 0.0 => 180,
+      (false, true) if up > 0.0 => 90,
+      (false, true) if up < 0.0 => 270,
+      _ => 0,
+    }
   }
 
   /// The inverse, or `None` for a matrix that flattens the plane (or is not finite).
@@ -156,14 +176,24 @@ pub(crate) struct Glyph {
   pub y0: f64,
   pub x1: f64,
   pub y1: f64,
-  /// Baseline y in user space.
+  /// Where the glyph's baseline begins, in user space.
+  pub base_x: f64,
   pub base_y: f64,
+  /// The clockwise turn of the page that stands the glyph upright: 0, 90, 180, or 270.
+  pub turn: u32,
   /// Font size after the CTM, in points.
   pub font_size: f64,
   pub font: usize,
   pub is_space: bool,
   /// A word gap preceded this glyph (`Tw` space or a large `TJ` adjustment).
   pub break_before: bool,
+  /// This is the first glyph shown since a text object began. A writer may draw each word as a
+  /// text object of its own, or break one word across two, so where the glyph stands decides
+  /// whether it carries a word on.
+  pub starts_object: bool,
+  /// The font says how wide its glyphs are. Where it does not, widths are guessed, and so is
+  /// where this glyph ends.
+  pub measured: bool,
 }
 
 #[derive(Clone)]
@@ -205,6 +235,8 @@ pub(crate) struct Interpreter<'a> {
   tm: Matrix,
   tlm: Matrix,
   pending_break: bool,
+  /// A text object has begun and nothing has been shown in it yet.
+  object_began: bool,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -227,6 +259,7 @@ impl<'a> Interpreter<'a> {
       tm: Matrix::IDENTITY,
       tlm: Matrix::IDENTITY,
       pending_break: false,
+      object_began: false,
     }
   }
 
@@ -303,9 +336,8 @@ impl<'a> Interpreter<'a> {
         "BT" => {
           self.tm = Matrix::IDENTITY;
           self.tlm = Matrix::IDENTITY;
-          self.pending_break = true;
+          self.object_began = true;
         }
-        "ET" => self.pending_break = true,
         "Tf" => {
           if let (Some(Object::Name(n)), Some(size)) = (o.first(), o.get(1).and_then(number)) {
             gs.font = self.font_slot(resources, n, depth);
@@ -412,7 +444,10 @@ impl<'a> Interpreter<'a> {
       let code = chunk.iter().fold(0u32, |acc, b| acc << 8 | u32::from(*b));
       let w0 = font.width(code);
       let text = font.decode(chunk);
-      let is_space = !font.two_byte && code == 32 || text.trim().is_empty();
+      // A space is what the font says is one. Code 32 is where most fonts keep it, and a font
+      // may keep something else there: a digit, where this was met, which then went missing
+      // from every amount it stood in.
+      let is_space = text.trim().is_empty();
 
       let trm = Matrix {
         a: gs.size * gs.hscale,
@@ -425,7 +460,7 @@ impl<'a> Interpreter<'a> {
       .mul(self.tm)
       .mul(gs.ctm);
       let (x0, y0, x1, y1) = bbox_of(trm, 0.0, font.descent, w0, font.ascent);
-      let (_, base_y) = trm.apply(0.0, 0.0);
+      let (base_x, base_y) = trm.apply(0.0, 0.0);
       let font_size = gs.size * self.tm.mul(gs.ctm).scale_y();
 
       if !text.is_empty() {
@@ -435,19 +470,26 @@ impl<'a> Interpreter<'a> {
           y0,
           x1,
           y1,
+          base_x,
           base_y,
+          turn: trm.turn(),
           font_size,
           font: fi,
           is_space,
           break_before: self.pending_break,
+          starts_object: self.object_began,
+          measured: font.width_source != WidthSource::Estimate,
         });
         self.pending_break = false;
+        self.object_began = false;
       }
 
       let mut tx = w0 * gs.size + gs.char_spacing;
+      // Word spacing is added after code 32 whatever stands there, which is the rule for how
+      // far the pen moves. It parts two words only where what stands there is a space.
       if !font.two_byte && code == 32 {
         tx += gs.word_spacing;
-        if gs.word_spacing > 0.0 {
+        if gs.word_spacing > 0.0 && is_space {
           self.pending_break = true;
         }
       }

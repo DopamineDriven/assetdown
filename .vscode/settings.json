@@ -9,7 +9,7 @@
   "prettier.bracketSameLine": true,
   "prettier.trailingComma": "none",
   "oxc.enable.oxfmt": true,
-  "js/ts.tsdk.path": "node_modules/@typescript/native-preview",
+  "js/ts.tsdk.path": "node_modules/tsrs/tsdk",
   "js/ts.hover.maximumLength": 1000,
   "js/ts.tsdk.promptToUseWorkspaceVersion": true,
   "js/ts.experimental.useTsgo": true

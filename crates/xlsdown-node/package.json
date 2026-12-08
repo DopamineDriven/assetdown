@@ -81,6 +81,7 @@
     "rolldown-plugin-wasm": "catalog:rolldown",
     "tsdown": "catalog:tsdown",
     "tslib": "catalog:ts",
+    "tsrs": "catalog:tsrs",
     "tsx": "catalog:tsx",
     "typescript": "catalog:ts"
   },

@@ -17,7 +17,7 @@ use pdfdown::images::page_path_op_count;
 #[cfg(feature = "render")]
 use pdfdown::images::{page_has_form_xobjects, page_has_image_xobjects};
 use pdfdown::layout::{
-  Lie, NativeLayout, PageGeometry, Placement, native_layout, page_geometry, page_layout,
+  Lie, NativeLayout, PageGeometry, Placement, native_layout, page_geometry, page_layout, turn_box,
 };
 #[cfg(feature = "render")]
 use pdfdown::render;
@@ -61,17 +61,76 @@ fn ocr_page_images(
     .join("\n")
 }
 
-// The render modes a caller passes. With the `render` feature they are `pdfdown`'s; without it
-// they are still accepted as parameters and ignored, so they are defined here.
-#[cfg(feature = "render")]
-pub use pdfdown::render::{RENDER_MODE_ALWAYS, RENDER_MODE_AUTO, RENDER_MODE_NEVER};
+/// Whether pages are rendered to be read, and when. It is accepted without the `render`
+/// feature too, and then nothing is rendered whatever it says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rendering {
+  /// No page is rendered: each is read from its own text and its own pictures.
+  Never,
+  /// Every page is rendered and read from the rendering. The cascade decides a page only when
+  /// its rendering read as nothing.
+  Always,
+  /// A page is read from its own pictures first, and rendered when that reading falls short.
+  Auto(AutoRender),
+}
 
-#[cfg(not(feature = "render"))]
-pub const RENDER_MODE_AUTO: u8 = 0;
-#[cfg(not(feature = "render"))]
-pub const RENDER_MODE_NEVER: u8 = 1;
-#[cfg(not(feature = "render"))]
-pub const RENDER_MODE_ALWAYS: u8 = 2;
+impl Default for Rendering {
+  fn default() -> Self {
+    Rendering::Auto(AutoRender::Usual)
+  }
+}
+
+/// How far the reading of a page's own pictures has to fall short before `Auto` renders the
+/// page. Whichever of the two readings scores better is the one kept.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AutoRender {
+  /// As it has been. A page drawn with paths is rendered when its reading is thin: fewer than
+  /// three words, or a mean confidence under 0.3. A page drawn any other way is rendered only
+  /// when its pictures read as nothing.
+  #[default]
+  Usual,
+  /// A page drawn any way at all is rendered when its reading has fewer words than `words`,
+  /// or a mean confidence below `confidence`, which runs from 0 to 1.
+  Below { confidence: f64, words: usize },
+}
+
+impl AutoRender {
+  /// What `Usual` holds a page drawn with paths to, for a caller who sets one and not the
+  /// other.
+  pub const USUAL_CONFIDENCE: f64 = WEAK_TIER2_CONFIDENCE;
+  pub const USUAL_WORDS: usize = WEAK_TIER2_WORDS;
+
+  /// Whether this reading of a page's pictures sends the page to be rendered. `outline` is
+  /// whether the page is drawn with paths.
+  #[cfg_attr(not(feature = "render"), allow(dead_code))]
+  fn renders(self, read: &[Word], outline: bool) -> bool {
+    match self {
+      AutoRender::Usual => outline && tier2_is_weak(read),
+      AutoRender::Below { confidence, words } => {
+        read.len() < words || mean_confidence(read) < confidence
+      }
+    }
+  }
+
+  /// The same for the text path, which has the words of a reading and not how sure each is: it
+  /// goes by their number alone.
+  #[cfg_attr(not(feature = "render"), allow(dead_code))]
+  fn renders_text(self, tokens: usize, outline: bool) -> bool {
+    match self {
+      AutoRender::Usual => outline && tokens < WEAK_TIER2_WORDS,
+      AutoRender::Below { words, .. } => tokens < words,
+    }
+  }
+}
+
+/// How `Auto` is set, for a mode that may not be `Auto` at all.
+#[cfg_attr(not(feature = "render"), allow(dead_code))]
+fn auto_of(rendering: Rendering) -> AutoRender {
+  match rendering {
+    Rendering::Auto(auto) => auto,
+    Rendering::Never | Rendering::Always => AutoRender::Usual,
+  }
+}
 
 /// Extract text with OCR fallback, with optional render tier.
 ///
@@ -84,7 +143,7 @@ pub fn extract_text_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: Rendering,
 ) -> Vec<OcrPageText> {
   let pages = doc.get_pages();
   let page_count_str = pages.len().to_string();
@@ -99,7 +158,7 @@ pub fn extract_text_with_ocr(
   #[cfg(not(feature = "render"))]
   let render_available = false;
   #[cfg(feature = "render")]
-  let render_available = render_mode != RENDER_MODE_NEVER;
+  let render_available = render_mode != Rendering::Never;
 
   #[cfg(feature = "render")]
   let token_count = |s: &str| s.split_whitespace().count();
@@ -109,21 +168,23 @@ pub fn extract_text_with_ocr(
       .par_iter()
       .map(|&(page_num, page_id)| {
         // Tier 1: the page's own text, as its layout has it; the routing decision is made on
-        // the page's geometry.
-        let layout = page_layout(doc, page_num, page_id);
-        let native = strip_footer_artifacts(&text_of_layout(&layout), &page_count_str);
+        // the page's geometry, in user space, where its pictures are placed and read from.
+        let mut page = native_layout(doc, page_num, page_id);
         let path_ops = page_path_op_count(doc, page_id);
         #[cfg(feature = "render")]
         let outline = path_ops >= OUTLINE_PATH_OPS;
         let geo = page_geometry(doc, page_id);
-        let decision = page_needs_ocr(&layout, min_len, path_ops, geo.bbox);
+        let decision = page_needs_ocr(&page.layout, min_len, path_ops, geo.bbox);
+        let images = std::mem::take(&mut page.layout.images);
+        // The text is taken the way it reads, whichever way it runs on the page.
+        let native = strip_footer_artifacts(&text_of_layout(&page.upright()), &page_count_str);
 
         // Forced rendering replaces the page wholesale, as in the layout cascade; a render that
         // read nothing falls through to the cascade and is not repeated by tier 3.
         #[cfg(feature = "render")]
         let mut rendered_already = false;
         #[cfg(feature = "render")]
-        if render_mode == RENDER_MODE_ALWAYS
+        if render_mode == Rendering::Always
           && let Some(rendered_text) = try_render_ocr_page(&pdf_arc, page_num, render_dpi, lang)
         {
           rendered_already = true;
@@ -147,7 +208,7 @@ pub fn extract_text_with_ocr(
         // Tier 2: OCR extracted raster images
         #[cfg_attr(not(feature = "render"), allow(unused_mut))]
         let mut text = if decision == OcrDecision::Ocr {
-          ocr_page_images(doc, page_id, lang, &layout.images, geo.bbox)
+          ocr_page_images(doc, page_id, lang, &images, geo.bbox)
         } else {
           String::new()
         };
@@ -161,7 +222,7 @@ pub fn extract_text_with_ocr(
         #[cfg(feature = "render")]
         if render_available && !rendered_already {
           let escalate = decision == OcrDecision::RenderOnly
-            || (outline && token_count(&text) < WEAK_TIER2_WORDS)
+            || auto_of(render_mode).renders_text(token_count(&text), outline)
             || (text.is_empty()
               && (path_ops > 10
                 || page_has_form_xobjects(doc, page_id)
@@ -230,25 +291,6 @@ pub fn detect_headers_footers_ocr(pages: &[OcrPageText]) -> Vec<OcrStructuredPag
 }
 
 // ── Positioned OCR (phase III) ──────────────────────────────────
-
-/// A user-space box re-expressed in the page frame turned `degrees` clockwise about the page
-/// box `bbox`: the box origin is kept and, for quarter turns, width and height swap.
-fn turn_box(b: [f64; 4], degrees: u32, bbox: [f64; 4]) -> [f64; 4] {
-  let [bx0, by0, bx1, by1] = bbox;
-  let (w, h) = (bx1 - bx0, by1 - by0);
-  let (x0, y0, x1, y1) = (b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0);
-  match degrees {
-    90 => [bx0 + y0, by0 + (w - x1), bx0 + y1, by0 + (w - x0)],
-    270 => [bx0 + (h - y1), by0 + x0, bx0 + (h - y0), by0 + x1],
-    180 => [
-      bx0 + (w - x1),
-      by0 + (h - y1),
-      bx0 + (w - x0),
-      by0 + (h - y0),
-    ],
-    _ => b,
-  }
-}
 
 /// The page's turn is the one carrying the most confident OCR text, summed over the images that
 /// read upright at it (`ocr_score` per image), so the tiles of a tiled scan vote together and one
@@ -759,16 +801,21 @@ fn ocr_score(words: &[Word]) -> f64 {
   words.len() as f64 * mean
 }
 
-fn tier2_is_weak(words: &[Word]) -> bool {
-  if words.len() < WEAK_TIER2_WORDS {
-    return true;
+/// The mean of how sure each word of a reading is, from 0 to 1. A reading of no words is sure
+/// of nothing.
+fn mean_confidence(words: &[Word]) -> f64 {
+  if words.is_empty() {
+    return 0.0;
   }
-  let mean = words
+  words
     .iter()
     .map(|w| w.confidence.unwrap_or(0.0))
     .sum::<f64>()
-    / words.len() as f64;
-  mean < WEAK_TIER2_CONFIDENCE
+    / words.len() as f64
+}
+
+fn tier2_is_weak(words: &[Word]) -> bool {
+  words.len() < WEAK_TIER2_WORDS || mean_confidence(words) < WEAK_TIER2_CONFIDENCE
 }
 
 fn non_ws_chars(layout: &PageLayout) -> usize {
@@ -792,7 +839,7 @@ pub fn extract_layout_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: Rendering,
   only_pages: Option<&[u32]>,
 ) -> Vec<PageLayout> {
   let pages = doc.get_pages();
@@ -806,7 +853,7 @@ pub fn extract_layout_with_ocr(
   #[cfg(not(feature = "render"))]
   let render_available = false;
   #[cfg(feature = "render")]
-  let render_available = render_mode != RENDER_MODE_NEVER;
+  let render_available = render_mode != Rendering::Never;
 
   // One page of the document. `handed` is the turn the page before it read at, when the pages
   // are read in order and that page had something to say: a page the file says nothing of is
@@ -815,29 +862,24 @@ pub fn extract_layout_with_ocr(
     if let Some(list) = only_pages
       && !list.contains(&page_num)
     {
-      return native_layout(doc, page_num, page_id).layout;
+      return page_layout(doc, page_num, page_id);
     }
     // Tier 1: native glyph placement (also yields image placements for tier 2).
-    let NativeLayout {
-      layout: native,
-      words: native_words,
-      fonts,
-      placements,
-    } = native_layout(doc, page_num, page_id);
+    #[cfg_attr(not(feature = "render"), allow(unused_mut))]
+    let mut page = native_layout(doc, page_num, page_id);
     let mut warnings = Vec::new();
     let mut rotation = 0u32;
     let path_ops = page_path_op_count(doc, page_id);
     let outline = path_ops >= OUTLINE_PATH_OPS;
 
     let geo = page_geometry(doc, page_id);
-    let mut native = native;
 
     // Forced rendering replaces the page wholesale; the hybrid merge below is for the cascade.
     // A render that read nothing leaves no trace and is not repeated by tier 3.
     #[cfg(feature = "render")]
     let mut rendered_already = false;
     #[cfg(feature = "render")]
-    if render_mode == RENDER_MODE_ALWAYS {
+    if render_mode == Rendering::Always {
       let mut forced_rotation = 0u32;
       let mut forced_warnings = Vec::new();
       if let Some(mut words) = render_page_words(
@@ -852,9 +894,19 @@ pub fn extract_layout_with_ocr(
         rendered_already = true;
         if !words.is_empty() {
           warnings.extend(forced_warnings);
-          turn_layout(&mut words, &mut native.images, forced_rotation, geo.bbox);
-          let mut out =
-            finish_ocr_layout(native, words, &[], TextSource::Rendered, forced_rotation);
+          turn_layout(
+            &mut words,
+            &mut page.layout.images,
+            forced_rotation,
+            geo.bbox,
+          );
+          let mut out = finish_ocr_layout(
+            page.layout,
+            words,
+            &[],
+            TextSource::Rendered,
+            forced_rotation,
+          );
           out.warnings.extend(warnings);
           return out;
         }
@@ -864,10 +916,20 @@ pub fn extract_layout_with_ocr(
       }
     }
 
-    let decision = page_needs_ocr(&native, min_len, path_ops, geo.bbox);
+    let decision = page_needs_ocr(&page.layout, min_len, path_ops, geo.bbox);
     if decision == OcrDecision::Native {
-      return native;
+      // The page's own text is the page, given the way it reads.
+      return page.upright();
     }
+    // From here the page is read in user space, the frame its pictures are placed in, and is
+    // turned once, by what the reading of them finds.
+    let NativeLayout {
+      layout: mut native,
+      words: native_words,
+      fonts,
+      placements,
+      ..
+    } = page;
 
     // Tier 2: OCR embedded raster images.
     #[cfg_attr(not(feature = "render"), allow(unused_mut))]
@@ -899,7 +961,7 @@ pub fn extract_layout_with_ocr(
     #[cfg(feature = "render")]
     if render_available {
       let escalate = decision == OcrDecision::RenderOnly
-        || (outline && tier2_is_weak(&ocr_words))
+        || auto_of(render_mode).renders(&ocr_words, outline)
         || (ocr_words.is_empty()
           && (path_ops > 10
             || page_has_form_xobjects(doc, page_id)

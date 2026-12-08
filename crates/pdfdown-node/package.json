@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/pdfdown",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Rust powered pdf extraction for Node",
   "keywords": [
     "Rust",
@@ -84,6 +84,7 @@
     "tinybench": "catalog:tiny",
     "tsdown": "catalog:tsdown",
     "tslib": "catalog:ts",
+    "tsrs": "catalog:tsrs",
     "tsx": "catalog:tsx",
     "typescript": "catalog:ts"
   },

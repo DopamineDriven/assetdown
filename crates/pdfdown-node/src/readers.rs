@@ -98,7 +98,7 @@ pub(crate) fn extract_text_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 ) -> Result<Vec<OcrPageText>> {
   Ok(
     pdfdown_ocr::extract_text_with_ocr(
@@ -125,7 +125,7 @@ pub(crate) fn extract_layout_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
   only_pages: Option<&[u32]>,
 ) -> Result<Vec<PageLayout>> {
   Ok(
@@ -153,7 +153,7 @@ pub(crate) fn extract_all_with_ocr(
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 ) -> Result<pdfdown_ocr::PdfDocumentOcr> {
   Ok(pdfdown_ocr::extract_all_with_ocr(
     doc,

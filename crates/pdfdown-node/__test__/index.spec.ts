@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { deflateSync } from "node:zlib";
 
 import type { UTR } from "@d0paminedriven/type-utils";
 
@@ -53,6 +54,51 @@ class PdfTest extends WorkupService {
       assert.fail(`no item at index ${index} of ${items.length}`);
     }
     return item;
+  }
+
+  /**
+   * A PDF of one page, made here, with Helvetica as `/F1`. Its content is kept deflated, and
+   * says so the long way round: `/Filter` is a reference to an object that holds the name.
+   */
+  public pdfOf(content: string, rotate: number) {
+    const deflated = deflateSync(Buffer.from(content, "latin1"));
+    const bodies = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate ${rotate} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
+      Buffer.concat([
+        Buffer.from(
+          `<< /Length ${deflated.byteLength} /Filter 6 0 R >>\nstream\n`,
+          "latin1"
+        ),
+        deflated,
+        Buffer.from("\nendstream", "latin1")
+      ]),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "/FlateDecode"
+    ];
+    let file = Buffer.from("%PDF-1.7\n", "latin1");
+    const offsets = Array.of<number>();
+    for (const [index, body] of bodies.entries()) {
+      offsets.push(file.byteLength);
+      file = Buffer.concat([
+        file,
+        Buffer.from(`${index + 1} 0 obj\n`, "latin1"),
+        typeof body === "string" ? Buffer.from(body, "latin1") : body,
+        Buffer.from("\nendobj\n", "latin1")
+      ]);
+    }
+    const table = offsets
+      .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+      .join("");
+    const size = bodies.length + 1;
+    return Buffer.concat([
+      file,
+      Buffer.from(
+        `xref\n0 ${size}\n0000000000 65535 f \n${table}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${file.byteLength}\n%%EOF\n`,
+        "latin1"
+      )
+    ]);
   }
 }
 
@@ -572,6 +618,60 @@ describe("layout", () => {
       const bold = words.find((w) => w.text === "Bold");
       assert.ok(bold);
       assert.equal(bold.bold, true);
+    }
+  );
+  it(
+    "should read a page whose content names its filter by reference",
+    {},
+    () => {
+      const made = t.pdfOf(
+        "BT /F1 12 Tf 72 700 Td (Total Due 2,904.15) Tj ET",
+        0
+      );
+      const page = t.at(layoutPerPage(made), 0);
+      assert.deepEqual(
+        page.lines.map((l) => l.text),
+        ["Total Due 2,904.15"]
+      );
+      assert.deepEqual(page.warnings, []);
+      assert.equal(
+        t.at(extractTextPerPage(made), 0).text,
+        "Total Due 2,904.15"
+      );
+      assert.equal(
+        t.at(new PdfDown(made).textPerPage(), 0).text,
+        "Total Due 2,904.15"
+      );
+    }
+  );
+  it(
+    "should give a page whose text runs up it in the frame the text reads upright in",
+    {},
+    () => {
+      // Shown turned a quarter, as a page laid out on its side is, or not: the text is read
+      // the same, and what the page says of how it is shown is reported beside it.
+      for (const rotate of [0, 90]) {
+        const made = t.pdfOf(
+          "BT /F1 12 Tf 0 1 -1 0 100 100 Tm (Total Due 2,904.15) Tj ET " +
+            "BT /F1 12 Tf 0 1 -1 0 124 100 Tm (Net thirty days) Tj ET",
+          rotate
+        );
+        const page = t.at(layoutPerPage(made), 0);
+        assert.deepEqual(
+          page.lines.map((l) => l.text),
+          ["Total Due 2,904.15", "Net thirty days"]
+        );
+        assert.deepEqual(
+          [page.width, page.height, page.rotate, page.contentRotation],
+          [792, 612, rotate, 90]
+        );
+        // What began 100 up the page begins 100 across it.
+        assert.equal(t.at(page.words, 0).x0, 100);
+        assert.equal(
+          t.at(extractTextPerPage(made), 0).text,
+          "Total Due 2,904.15\nNet thirty days"
+        );
+      }
     }
   );
   it("the async and free-function forms should agree", {}, async () => {

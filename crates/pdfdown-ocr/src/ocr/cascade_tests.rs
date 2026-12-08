@@ -94,6 +94,73 @@ fn ocr_score_weighs_words_by_confidence_and_weak_tier2_needs_words_and_confidenc
   );
 }
 
+/// A reading of this many words, each as sure as `confidence` says.
+fn reading(words: usize, confidence: f64) -> Vec<Word> {
+  (0..words)
+    .map(|i| {
+      let x = i as f64 * 10.0;
+      word(x, 0.0, x + 8.0, 10.0, Some(confidence))
+    })
+    .collect()
+}
+
+#[test]
+fn auto_left_as_it_is_renders_a_thin_reading_only_on_a_page_drawn_with_paths() {
+  let usual = AutoRender::default();
+  assert_eq!(usual, AutoRender::Usual);
+  assert_eq!(Rendering::default(), Rendering::Auto(AutoRender::Usual));
+  let (faint, few, sound) = (reading(40, 0.2), reading(2, 0.95), reading(40, 0.6));
+  // On a page drawn with paths: under 0.3, or fewer than three words.
+  assert!(usual.renders(&faint, true));
+  assert!(usual.renders(&few, true));
+  assert!(!usual.renders(&sound, true));
+  // On any other page a reading is never thin enough, however faint.
+  for read in [&faint, &few, &sound] {
+    assert!(!usual.renders(read, false));
+  }
+  // The text path goes by the number of words alone.
+  assert!(usual.renders_text(2, true));
+  assert!(!usual.renders_text(3, true));
+  assert!(!usual.renders_text(0, false));
+}
+
+#[test]
+fn auto_with_a_threshold_holds_a_page_drawn_any_way_to_it() {
+  let below = |confidence: f64, words: usize| AutoRender::Below { confidence, words };
+  let (middling, sure) = (reading(40, 0.6), reading(40, 0.9));
+  for outline in [false, true] {
+    // The threshold is where the caller put it: a reading at 0.6 is rendered under 0.8, and
+    // is not under 0.5.
+    assert!(below(0.8, 3).renders(&middling, outline));
+    assert!(!below(0.5, 3).renders(&middling, outline));
+    assert!(!below(0.8, 3).renders(&sure, outline));
+    // A reading exactly at the threshold has not fallen below it.
+    assert!(!below(0.6, 3).renders(&middling, outline));
+    // At 1 every reading is rendered but one that is sure of every word.
+    assert!(below(1.0, 3).renders(&sure, outline));
+    assert!(!below(1.0, 3).renders(&reading(40, 1.0), outline));
+    // The number of words counts by itself: a sure reading of too few is rendered.
+    assert!(below(0.0, 50).renders(&sure, outline));
+    assert!(!below(0.0, 40).renders(&sure, outline));
+    // At nought for both nothing is thin enough, a page that read as nothing included: that
+    // page is rendered by its own rule and not by this one.
+    assert!(!below(0.0, 0).renders(&[], outline));
+    assert!(below(0.0, 1).renders(&[], outline));
+    assert!(below(0.5, 0).renders(&[], outline));
+    // The text path has no confidences, and goes by the number of words.
+    assert!(below(0.9, 10).renders_text(9, outline));
+    assert!(!below(0.9, 10).renders_text(10, outline));
+  }
+  // A mode that is not `Auto` has `Auto` as it is usually set, which it never asks.
+  assert_eq!(auto_of(Rendering::Never), AutoRender::Usual);
+  assert_eq!(auto_of(Rendering::Always), AutoRender::Usual);
+  assert_eq!(auto_of(Rendering::Auto(below(0.8, 3))), below(0.8, 3));
+  assert_eq!(
+    (AutoRender::USUAL_CONFIDENCE, AutoRender::USUAL_WORDS),
+    (0.3, 3)
+  );
+}
+
 fn word(x0: f64, y0: f64, x1: f64, y1: f64, confidence: Option<f64>) -> Word {
   Word {
     text: "w".into(),
@@ -268,10 +335,103 @@ fn text_inside_a_form() -> Document {
 #[test]
 fn a_page_whose_text_is_inside_a_form_gives_that_text_and_is_not_recognized() {
   let doc = text_inside_a_form();
-  let pages = extract_text_with_ocr(&doc, &[], "eng", 5, 1, 300, RENDER_MODE_NEVER);
+  let pages = extract_text_with_ocr(&doc, &[], "eng", 5, 1, 300, Rendering::Never);
   let [page] = pages.as_slice() else {
     panic!("one page was made, and {} came back", pages.len());
   };
   assert_eq!((page.page, page.text.as_str()), (1, "Invoice 42"));
   assert_eq!(page.source, TextSource::Native);
+}
+
+/// A document of one page whose three lines of text run up the page, each further right than
+/// the one before it: a page laid out on its side.
+fn text_running_up_the_page() -> Document {
+  use lopdf::content::{Content, Operation};
+  use lopdf::{Object, Stream, dictionary};
+
+  let op = |name: &str, operands: Vec<Object>| Operation::new(name, operands);
+  let said = [
+    "Delivery Note 60418",
+    "Packed in Crate Seven",
+    "Balance Owing 2,904.15",
+  ];
+  let operations = said
+    .iter()
+    .zip(0i64..)
+    .flat_map(|(text, line)| {
+      vec![
+        op("BT", vec![]),
+        op("Tf", vec!["F1".into(), 12.into()]),
+        op(
+          "Tm",
+          vec![
+            0.into(),
+            1.into(),
+            (-1).into(),
+            0.into(),
+            (100 + 24 * line).into(),
+            100.into(),
+          ],
+        ),
+        op("Tj", vec![Object::string_literal(*text)]),
+        op("ET", vec![]),
+      ]
+    })
+    .collect::<Vec<_>>();
+  let mut doc = Document::with_version("1.7");
+  let pages_id = doc.new_object_id();
+  let font = doc
+    .add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+  let content = doc.add_object(Stream::new(
+    dictionary! {},
+    Content { operations }.encode().unwrap(),
+  ));
+  let page = doc.add_object(dictionary! {
+    "Type" => "Page", "Parent" => Object::Reference(pages_id),
+    "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    "Contents" => Object::Reference(content),
+    "Resources" => Object::Dictionary(dictionary! {
+      "Font" => Object::Dictionary(dictionary! { "F1" => Object::Reference(font) }),
+    }),
+  });
+  doc.objects.insert(
+    pages_id,
+    Object::Dictionary(
+      dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 },
+    ),
+  );
+  let catalog =
+    doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+  doc.trailer.set("Root", Object::Reference(catalog));
+  doc
+}
+
+#[test]
+fn a_page_whose_own_text_runs_up_it_is_given_the_way_it_reads_and_is_not_recognized() {
+  let doc = text_running_up_the_page();
+  let said = "Delivery Note 60418\nPacked in Crate Seven\nBalance Owing 2,904.15";
+
+  let pages = extract_text_with_ocr(&doc, &[], "eng", 5, 1, 300, Rendering::Never);
+  let [page] = pages.as_slice() else {
+    panic!("one page was made, and {} came back", pages.len());
+  };
+  assert_eq!(
+    (page.text.as_str(), page.source),
+    (said, TextSource::Native)
+  );
+
+  // The layout is the one the base reader gives: the page turned to where its text is
+  // upright, once, with nothing read from a picture to turn it again. It is the same whether
+  // the page is one that was asked for or one that was left to its own text.
+  let own = page_layout(&doc, 1, *doc.get_pages().get(&1).expect("the page"));
+  assert_eq!(
+    (own.content_rotation, own.width, own.height),
+    (90, 792.0, 612.0)
+  );
+  for only in [None, Some(&[2u32][..])] {
+    let pages = extract_layout_with_ocr(&doc, &[], "eng", 5, 1, 300, Rendering::Never, only);
+    assert_eq!(pages, std::slice::from_ref(&own));
+  }
+  let lines: Vec<&str> = own.lines.iter().map(|line| line.text.as_str()).collect();
+  assert_eq!(lines.join("\n"), said);
 }

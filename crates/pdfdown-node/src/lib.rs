@@ -51,22 +51,43 @@ use crate::readers::{extract_all_with_ocr, extract_layout_with_ocr, extract_text
 use pdfdown_ocr::normalize_max_threads;
 
 fn load_doc(buf: &[u8]) -> Result<Document> {
-  Document::load_mem(buf).map_err(|e| Error::from_reason(format!("Failed to load PDF: {e}")))
+  pdfdown::load(buf).map_err(|e| Error::from_reason(format!("Failed to load PDF: {e}")))
 }
 
 /// Extract render mode (u8) from OcrOptions when render feature is enabled.
 #[cfg(all(feature = "ocr", feature = "render"))]
-fn extract_render_mode(opts: &Option<OcrOptions>) -> u8 {
-  use pdfdown::render::{RENDER_MODE_ALWAYS, RENDER_MODE_AUTO, RENDER_MODE_NEVER};
-  opts
-    .as_ref()
-    .and_then(|o| o.render.as_ref())
-    .map(|m| match m {
-      RenderMode::Auto => RENDER_MODE_AUTO,
-      RenderMode::Never => RENDER_MODE_NEVER,
-      RenderMode::Always => RENDER_MODE_ALWAYS,
-    })
-    .unwrap_or(RENDER_MODE_AUTO)
+fn extract_render_mode(opts: &Option<OcrOptions>) -> pdfdown_ocr::Rendering {
+  use pdfdown_ocr::Rendering;
+  let Some(options) = opts.as_ref() else {
+    return Rendering::default();
+  };
+  match &options.render {
+    Some(RenderMode::Never) => Rendering::Never,
+    Some(RenderMode::Always) => Rendering::Always,
+    Some(RenderMode::Auto) | None => Rendering::Auto(auto_render(options)),
+  }
+}
+
+/// `Auto` as the caller set it. With neither threshold given it is as it has been. With either
+/// given, a page drawn any way at all is held to both, the one not given at its usual value.
+#[cfg(all(feature = "ocr", feature = "render"))]
+fn auto_render(options: &OcrOptions) -> pdfdown_ocr::AutoRender {
+  use pdfdown_ocr::AutoRender;
+  // A confidence runs from 0 to 1; what is not a number is no threshold.
+  let confidence = options
+    .render_below_confidence
+    .filter(|confidence| !confidence.is_nan())
+    .map(|confidence| confidence.clamp(0.0, 1.0));
+  let words = options
+    .render_below_words
+    .map(|words| usize::try_from(words).unwrap_or(usize::MAX));
+  match (confidence, words) {
+    (None, None) => AutoRender::Usual,
+    (confidence, words) => AutoRender::Below {
+      confidence: confidence.unwrap_or(AutoRender::USUAL_CONFIDENCE),
+      words: words.unwrap_or(AutoRender::USUAL_WORDS),
+    },
+  }
 }
 
 /// Extract render DPI from OcrOptions when render feature is enabled.
@@ -77,8 +98,8 @@ fn extract_render_dpi(opts: &Option<OcrOptions>) -> u32 {
 
 /// Extract render mode as u8 — when render feature is off, always return Auto (0).
 #[cfg(all(feature = "ocr", not(feature = "render")))]
-fn extract_render_mode(_opts: &Option<OcrOptions>) -> u8 {
-  pdfdown_ocr::RENDER_MODE_AUTO
+fn extract_render_mode(_opts: &Option<OcrOptions>) -> pdfdown_ocr::Rendering {
+  pdfdown_ocr::Rendering::default()
 }
 
 /// Extract render DPI — when render feature is off, return default 300.
@@ -104,7 +125,7 @@ struct OcrParams {
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 }
 
 #[cfg(feature = "ocr")]
@@ -736,7 +757,7 @@ pub struct ExtractTextOcrTask {
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 }
 
 #[cfg(feature = "ocr")]
@@ -839,7 +860,7 @@ pub struct PdfDocumentOcrTask {
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 }
 
 #[cfg(feature = "ocr")]
@@ -1082,7 +1103,7 @@ pub struct SharedExtractTextOcrTask {
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 }
 
 #[cfg(feature = "ocr")]
@@ -1148,7 +1169,7 @@ pub struct SharedPdfDocumentOcrTask {
   min_len: u32,
   max_threads: u32,
   render_dpi: u32,
-  render_mode: u8,
+  render_mode: pdfdown_ocr::Rendering,
 }
 
 #[cfg(feature = "ocr")]

@@ -116,7 +116,7 @@ fn document_of(
 /// that says it is shown turned by `rotate`, read through the picture tier.
 fn read_page_of(picture: &image::GrayImage, matrix: [i64; 6], rotate: i64) -> PageLayout {
   let (doc, bytes) = document_of(&[(picture, matrix, rotate)], [350, 320]);
-  let mut layout = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 1, 150, RENDER_MODE_NEVER, None);
+  let mut layout = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 1, 150, Rendering::Never, None);
   assert_eq!(layout.len(), 1);
   let page = layout.remove(0);
   assert_eq!(page.source, TextSource::Ocr);
@@ -252,7 +252,7 @@ fn a_page_read_in_its_turn_hands_the_turn_it_read_at_to_the_next() {
   // One page at a time, in order. The first is searched for its way up, and found to read
   // after a turn of 270. The second is read that way up first, and stands. The third is tried
   // that way too, reads as nothing, and is searched as it would have been.
-  let in_turn = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 1, 150, RENDER_MODE_NEVER, None);
+  let in_turn = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 1, 150, Rendering::Never, None);
   assert_eq!(turns_of(&in_turn), [270, 270, 0]);
   assert_eq!(expected_of(&in_turn), [false, true, false]);
   for page in &in_turn {
@@ -266,7 +266,7 @@ fn a_page_read_in_its_turn_hands_the_turn_it_read_at_to_the_next() {
   }
 
   // Several at once: no page waits on another, nothing is handed on, and the words are the same.
-  let at_once = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 3, 150, RENDER_MODE_NEVER, None);
+  let at_once = extract_layout_with_ocr(&doc, &bytes, "eng", 1, 3, 150, Rendering::Never, None);
   assert_eq!(expected_of(&at_once), [false, false, false]);
   assert_eq!(turns_of(&at_once), [270, 270, 0]);
   assert_eq!(texts_of(&at_once), texts_of(&in_turn));

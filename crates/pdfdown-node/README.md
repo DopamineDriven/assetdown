@@ -144,13 +144,15 @@ export interface StructuredPageText {
 
 // Positioned text. All coordinates are PDF user space in points, y up,
 // exactly as the content stream placed them (not shifted to the CropBox
-// origin, not rotated by /Rotate).
+// origin, not rotated by /Rotate). The one exception is a page whose text
+// runs up it, down it, or backwards: that page is given in the frame its text
+// reads upright in, and `contentRotation` says which.
 export interface PageLayout {
   page: number;
   width: number; // CropBox (fallback MediaBox) size in points
   height: number;
   rotate: number; // /Rotate, reported and not applied
-  contentRotation: number; // 0 | 90 | 180 | 270: the page frame's turn, the one carrying the most confident OCR text across its images; words, lines and images all share it; the render tier's turn includes /Rotate (always 0 for Native). Displayed coordinates = this frame turned by rotate - contentRotation
+  contentRotation: number; // 0 | 90 | 180 | 270: the page frame's turn, the one its text reads upright at; words, lines and images all share it. Native: the way most of the page's own text runs (0 unless more of it runs up, down, or backwards than across). OCR: the turn carrying the most confident text across its images; the render tier's turn includes /Rotate. Displayed coordinates = this frame turned by rotate - contentRotation
   source: TextSource; // "Native" here; "Ocr" | "Rendered" from the OCR package: the deepest cascade tier that ran, native words kept alongside
   words: Array<TextWord>;
   lines: Array<TextLine>;
@@ -1111,7 +1113,7 @@ UV_THREADPOOL_SIZE=8 node app.js
 
 ## How it works
 
-**Layout** (`layoutPerPage`): a content-stream interpreter tracks `q`/`Q`, `cm`, the text object and text state (`BT`/`ET`, `Tm`, `Td`, `TD`, `T*`, `TL`, `Tf`, `Tc`, `Tw`, `Tz`, `Ts`) and the show operators (`Tj`, `TJ`, `'`, `"`), placing each glyph with the text rendering matrix. Advances come from `/Widths` (simple fonts), `/W` + `/DW` (Type0 composite fonts, two-byte codes), `/FontMatrix` (Type3) or Standard 14 metrics when the file omits widths; ascent/descent from the font descriptor. Glyphs become words at space glyphs, `Tw` gaps, `TJ` adjustments of 200/1000 em or more, baseline changes and horizontal gaps over 0.25 em; words become lines by baseline clustering within half the median word height. Form XObjects are recursed with a depth cap; images are recorded as the unit square under the CTM at `Do`.
+**Layout** (`layoutPerPage`): a content-stream interpreter tracks `q`/`Q`, `cm`, the text object and text state (`BT`/`ET`, `Tm`, `Td`, `TD`, `T*`, `TL`, `Tf`, `Tc`, `Tw`, `Tz`, `Ts`) and the show operators (`Tj`, `TJ`, `'`, `"`), placing each glyph with the text rendering matrix. Advances come from `/Widths` (simple fonts), `/W` + `/DW` (Type0 composite fonts, two-byte codes), `/FontMatrix` (Type3) or Standard 14 metrics when the file omits widths; ascent/descent from the font descriptor. Glyphs become words at space glyphs (a space is what the font maps to one, whatever code it is kept at), `Tw` gaps, `TJ` adjustments of 200/1000 em or more, baseline changes and gaps over 0.25 em along the baseline. A glyph that opens a new text object carries the word before it on only where it begins within 0.1 em of that word's end, on the same baseline, in a font that states its widths: a word a generator broke across two text objects is one word, and two words placed as text objects of their own stay two. Glyphs are held against each other along their own baseline, so text that runs up the page, down it, or backwards makes words as any other text does, and a page whose text mostly runs one of those ways is returned in the frame it reads upright in (`contentRotation`). Words become lines by baseline clustering within half the median word height. A content stream whose `/Filter` or `/DecodeParms` is an indirect reference is decoded as any other is, and a page whose content cannot be decoded says so in `warnings`. Form XObjects are recursed with a depth cap; images are recorded as the unit square under the CTM at `Do`.
 
 Built with [lopdf](https://github.com/J-F-Liu/lopdf) (pure Rust PDF parser), [image](https://github.com/image-rs/image) (PNG/JPEG encoding), [hayro-jpeg2000](https://crates.io/crates/hayro-jpeg2000) (JPEG 2000 decoding), [hayro-ccitt](https://crates.io/crates/hayro-ccitt) (fax decoding), [hayro-jbig2](https://crates.io/crates/hayro-jbig2) (JBIG2 decoding), [rayon](https://github.com/rayon-rs/rayon) (data parallelism) and, for rendering only, [pdfium-render](https://crates.io/crates/pdfium-render) (bindings to a PDFium found at run time). Compiled to a native Node.js addon via [napi-rs](https://napi.rs), with a WebAssembly build for platforms that have no prebuilt binary.
 

@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/docx2pdf-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rust-powered docx to pdf conversion as WebAssembly, for Node, browsers, and edge runtimes",
   "keywords": [
     "N-API",
@@ -39,8 +39,7 @@
     "dist/protocol.js",
     "dist/protocol.d.ts",
     "dist/worker.js",
-    "dist/worker.wasm",
-    "LICENSE-docxide-pdf"
+    "dist/worker.wasm"
   ],
   "type": "module",
   "main": "docx2pdf-node-wasm.wasi.cjs",

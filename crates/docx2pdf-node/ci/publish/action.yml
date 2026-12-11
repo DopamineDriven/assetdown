@@ -93,11 +93,47 @@ runs:
           exit 1
         fi
         echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> ~/.npmrc
-        # Publishes the per-platform packages and writes them into optionalDependencies.
-        # No GitHub release: its tag would be a bare `v<version>`, which several packages
-        # in one repository would fight over.
-        yarn workspace @d0paminedriven/docx2pdf napi pre-publish -t npm --no-gh-release
+        # npm signs a package's provenance before it uploads anything, and the signature is
+        # written to Sigstore's transparency log, which now and then answers 500. Nothing has
+        # been published when it does, so the same publish is safe to try again. Only that
+        # kind of failure is retried: any other is a failure of the release.
+        publish() {
+          local log attempt=1 wait
+          log="$(mktemp)"
+          while true; do
+            if "$@" 2>&1 | tee "$log"; then return 0; fi
+            if ! grep -q -i -E "TLOG_|transparency log|sigstore|rekor|fulcio" "$log"; then return 1; fi
+            if [ "$attempt" -ge 6 ]; then
+              echo "::error::Signing failed $attempt times; see https://status.sigstore.dev"
+              return 1
+            fi
+            wait=$((attempt * 20))
+            echo "::warning::Signing failed (attempt $attempt of 6); trying again in ${wait}s."
+            sleep "$wait"
+            attempt=$((attempt + 1))
+          done
+        }
+        # The per-platform packages, each on its own. One that is already on npm is passed
+        # over before it is signed: a release commit pushed again would otherwise sign every
+        # package once more only to be told the version exists, and each signing is one more
+        # chance for the log to fail. Each is published from a copy outside the repository,
+        # so that npm sees the package and not the workspace around it.
+        for dir in crates/docx2pdf-node/npm/*/; do
+          name="$(node -p "require('./${dir}package.json').name")"
+          version="$(node -p "require('./${dir}package.json').version")"
+          if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then
+            echo "$name@$version is already on npm; nothing to publish."
+            continue
+          fi
+          copy="$(mktemp -d)"
+          cp -R "$dir" "$copy/package"
+          (cd "$copy/package" && publish npm publish --ignore-scripts)
+        done
+        # Writes the per-platform packages into optionalDependencies. They are published
+        # above, so this publishes none. No GitHub release: its tag would be a bare
+        # `v<version>`, which several packages in one repository would fight over.
+        yarn workspace @d0paminedriven/docx2pdf napi pre-publish -t npm --no-gh-release --skip-optional-publish
         # The package itself goes out through yarn, whose workspace this is: where the
         # manifest says `catalog:`, yarn sends the version the catalog names. A version that
         # is already on npm (a release commit pushed again) is left alone.
-        yarn workspace @d0paminedriven/docx2pdf npm publish --access public --tag "$TAG" --provenance --tolerate-republish
+        publish yarn workspace @d0paminedriven/docx2pdf npm publish --access public --tag "$TAG" --provenance --tolerate-republish

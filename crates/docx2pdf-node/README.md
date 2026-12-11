@@ -166,4 +166,4 @@ Where there is no native addon the package falls back to a WebAssembly build. [`
 
 ## License
 
-MIT. The engine, `docxide-pdf`, is compiled in and is licensed under Apache-2.0; its license text ships as `LICENSE-docxide-pdf`.
+MIT. The engine, `docxide-pdf`, is compiled in and is licensed under Apache-2.0.

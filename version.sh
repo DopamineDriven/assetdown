@@ -92,6 +92,14 @@ package="$1"
 version="$2"
 
 case "$package" in
+  docx2pdf)
+    files=(
+      "crates/$package-node/package.json"
+      "crates/$package-node/wasm/package.json"
+      "crates/$package-node/Cargo.toml"
+      "crates/$package/Cargo.toml"
+    )
+    ;;
   pdfdown)
     files=(
       crates/pdfdown-node/package.json

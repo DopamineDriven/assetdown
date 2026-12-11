@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/docx2pdf",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Convenient rust-powered docx to pdf conversion for node",
   "keywords": [
     "N-API",
@@ -21,8 +21,7 @@
   "files": [
     "/index.d.ts",
     "/index.js",
-    "/browser.js",
-    "/LICENSE-docxide-pdf"
+    "/browser.js"
   ],
   "type": "module",
   "main": "index.js",

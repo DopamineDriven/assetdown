@@ -12,17 +12,23 @@
 //! (hours added up, a count) against a labeled amount shown as money. The labels are never
 //! asked which formula is the total: that was tried, and measured, and was wrong far more
 //! often than right.
+//!
+//! A workbook has its cells, too. The invoice's number and its date are taken from the
+//! cell beside their label where there is one (see `header`), over what the page reader
+//! made of the same sheet as words; and a date worked out from today's date is given for
+//! what it is, the day the file was last saved.
 
 use std::collections::HashMap;
 
 use contentdown::PageLayout;
 use contentdown::invoice::{
-  FieldSpan, InvoiceDocumentType, InvoiceItem, InvoiceOptions, InvoiceResult, MoneyField,
-  NumberField, StringField, document_confidence, read_pages,
+  DateField, FieldSpan, InvoiceDocumentType, InvoiceItem, InvoiceOptions, InvoiceResult,
+  MoneyField, NumberField, StringField, document_confidence, read_pages,
 };
 
-use crate::address::cell_ref;
+use crate::address::{cell_ref, parse_cell_ref};
 use crate::audit::{Audit, AuditLine, CellAt, reads_as_money};
+use crate::header::{Header, Pair, header, today_in};
 use crate::workbook::{Cell, CellValue, Workbook};
 
 /// How sure a total taken from the formulas is: as sure as a field gets when the labels on
@@ -34,6 +40,14 @@ const ALONE: f64 = 0.75;
 /// How sure a line of a total is, when the lines come to the total and when they do not.
 const LINE: f64 = 0.9;
 const LINE_ADRIFT: f64 = 0.6;
+/// How sure a number or a date held by the cell beside its label is, where the page reader
+/// made something else of the sheet, or nothing. Where it read the same, the field is
+/// `AGREED`.
+const BESIDE: f64 = 0.95;
+/// How sure an invoice date is that its cell works out from today's date: what was read is
+/// the day the file was last saved, which need not be the invoice's. It is still given, just
+/// over the floor a field is withheld under, with a warning.
+const SAVED_ON: f64 = 0.35;
 
 /// A number as a spreadsheet shows it in full: to fifteen figures, which leaves out the
 /// noise that adding in binary puts past them (a tenth and a fifth come to
@@ -122,6 +136,23 @@ impl Places {
       y1,
     })
   }
+
+  /// The cell whose words a span lies among: the one whose box holds the span's middle, and
+  /// the smallest of them where the words of two cells run over each other.
+  fn cell_under(&self, span: &FieldSpan) -> Option<CellAt> {
+    let (&sheet, (_, boxes)) = self
+      .pages
+      .iter()
+      .find(|(_, (page, _))| *page == span.page)?;
+    let (x, y) = ((span.x0 + span.x1) / 2.0, (span.y0 + span.y1) / 2.0);
+    let area = |held: &[f64; 4]| (held[2] - held[0]) * (held[3] - held[1]);
+    let (reference, _) = boxes
+      .iter()
+      .filter(|(_, held)| held[0] <= x && x <= held[2] && held[1] <= y && y <= held[3])
+      .min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then_with(|| a.0.cmp(b.0)))?;
+    let (row, col) = parse_cell_ref(reference)?;
+    Some(CellAt { sheet, row, col })
+  }
 }
 
 fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -136,7 +167,7 @@ fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 /// What turns the cells of an audit into the fields of an invoice.
 struct Fields<'a> {
   workbook: &'a Workbook,
-  places: Places,
+  places: &'a Places,
   /// The currency the page's reading settled on, for amounts whose cells name none.
   currency: Option<String>,
 }
@@ -223,10 +254,121 @@ impl<'a> Fields<'a> {
   }
 }
 
+/// What the cell beside a label gives its field, set against what the page gave.
+struct Beside {
+  value: String,
+  text: String,
+  confidence: f64,
+  span: Option<FieldSpan>,
+  /// The warning that says both, where the page read something else.
+  set_aside: Option<String>,
+}
+
+/// A reading as a warning says it: the text it was read from, and what was made of the text
+/// where that is something else (a day, from a date as its cell shows it).
+fn as_read(text: &str, value: &str) -> String {
+  if text == value {
+    text.to_string()
+  } else {
+    format!("{text} ({value})")
+  }
+}
+
+impl Fields<'_> {
+  /// `by_page` is the value and the text of the page's reading of the same field.
+  fn beside(&self, pair: &Pair, by_page: Option<(&str, &str)>) -> Option<Beside> {
+    let cell = self.cell(pair.value)?;
+    let agreed = by_page.is_some_and(|(value, _)| value == pair.read);
+    let set_aside = by_page.filter(|_| !agreed).map(|(value, text)| {
+      format!(
+        "the cell beside `{}` ({}) holds {}; the reading of the page gave {}, which was set aside",
+        self.cell(pair.label).map_or("", |label| label.text.trim()),
+        self.named(pair.value),
+        as_read(cell.text.trim(), &pair.read),
+        as_read(text, value)
+      )
+    });
+    Some(Beside {
+      value: pair.read.clone(),
+      text: cell.text.trim().to_string(),
+      confidence: if agreed { AGREED } else { BESIDE },
+      span: self.places.span(pair.value.sheet, [pair.value]),
+      set_aside,
+    })
+  }
+}
+
+/// Write what the cells beside their labels hold into what the page gave: the invoice's
+/// number and its date. Then ask the cell the date came from, whichever reading it is, how
+/// it is worked out. `reconciled` is what the page's reading says of its amounts.
+fn headed(
+  workbook: &Workbook,
+  places: &Places,
+  header: &Header,
+  reconciled: bool,
+  result: &mut InvoiceResult,
+) {
+  let fields = Fields {
+    workbook,
+    places,
+    currency: None,
+  };
+  let mut changed = false;
+  if let Some(pair) = &header.invoice_id {
+    let by_page = result.fields.invoice_id.as_ref();
+    if let Some(read) = fields.beside(pair, by_page.map(|f| (f.value.as_str(), f.text.as_str()))) {
+      result.warnings.extend(read.set_aside);
+      result.fields.invoice_id = Some(StringField {
+        value: read.value,
+        text: read.text,
+        confidence: read.confidence,
+        span: read.span,
+      });
+      changed = true;
+    }
+  }
+  let mut dated_by = None;
+  if let Some(pair) = &header.invoice_date {
+    let by_page = result.fields.invoice_date.as_ref();
+    if let Some(read) = fields.beside(pair, by_page.map(|f| (f.value.as_str(), f.text.as_str()))) {
+      result.warnings.extend(read.set_aside);
+      result.fields.invoice_date = Some(DateField {
+        value: read.value,
+        text: read.text,
+        confidence: read.confidence,
+        span: read.span,
+      });
+      dated_by = Some(pair.value);
+      changed = true;
+    }
+  }
+  if let Some(date) = result.fields.invoice_date.as_mut() {
+    let at = dated_by.or_else(|| date.span.as_ref().and_then(|span| places.cell_under(span)));
+    let today = at
+      .and_then(|at| Some((at, fields.cell(at)?.formula.as_deref()?)))
+      .and_then(|(at, formula)| Some((at, today_in(formula)?)));
+    if let Some((at, today)) = today {
+      date.confidence = SAVED_ON;
+      result.warnings.push(format!(
+        "the invoice date ({}) is worked out from today's date (`{}`), so the date read is the one the file was last saved with",
+        fields.named(at),
+        today.name()
+      ));
+      changed = true;
+    }
+  }
+  if changed {
+    if result.document_type == InvoiceDocumentType::Unknown {
+      result.document_type = InvoiceDocumentType::Invoice;
+    }
+    result.confidence = document_confidence(&result.fields, reconciled);
+  }
+}
+
 /// Write what the formulas say into what the labels gave. A total of nought says nothing (a
 /// form not filled in yet, or charges and credits that cancel), so it changes nothing; and
 /// nought is anything under half a cent, which is what adding in binary leaves of it.
-fn audited(workbook: &Workbook, places: Places, audit: &Audit, result: &mut InvoiceResult) {
+fn audited(workbook: &Workbook, places: &Places, audit: &Audit, result: &mut InvoiceResult) {
   if same(audit.value, 0.0) {
     return;
   }
@@ -311,22 +453,43 @@ impl Workbook {
   /// a warning says both; where the lines do not come to the total, a warning says what they
   /// come to. Where neither the formulas nor the labels give a total, the page reader's last
   /// resort is taken, at its low confidence and with its warning.
+  ///
+  /// The invoice's number and its date are the cell beside their label, on the sheet the
+  /// page reader took them from, where a label has such a cell: the whole of the cell for
+  /// the number, and for the date a date cell's own day, whichever way round its text shows
+  /// it. Where the page reader made something else of the sheet, a warning says both. A date
+  /// whose cell is worked out with `TODAY()` or `NOW()` is the day the file was last saved:
+  /// it is given at a low confidence, with a warning that names the cell.
   pub fn invoice(&self, options: Option<&InvoiceOptions>) -> InvoiceResult {
     let (pages, cells): (Vec<PageLayout>, Vec<Vec<String>>) = self
       .layout(None, false, false)
       .into_iter()
       .map(|layout| (layout.page, layout.cells))
       .unzip();
-    // The labels first, then the formulas over them; the page reader's guess at a total is
-    // taken only when neither gave one.
+    // The labels first, then the cells and the formulas over them; the page reader's guess
+    // at a total is taken only when neither the labels nor the formulas gave one.
     let mut read = read_pages(&pages, options);
-    if let Some(audit) = self.audit() {
-      audited(
+    let places = Places::of(self, &pages, &cells);
+    // The pages are the visible sheets, in the workbook's order.
+    let read_from = read.header_page.and_then(|page| {
+      self
+        .sheets
+        .iter()
+        .enumerate()
+        .filter(|(_, sheet)| !sheet.hidden)
+        .nth(page)
+    });
+    if let Some((index, sheet)) = read_from {
+      headed(
         self,
-        Places::of(self, &pages, &cells),
-        &audit,
+        &places,
+        &header(sheet, index),
+        read.reconciled,
         &mut read.result,
       );
+    }
+    if let Some(audit) = self.audit() {
+      audited(self, &places, &audit, &mut read.result);
     }
     read.settled()
   }

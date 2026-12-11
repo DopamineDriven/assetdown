@@ -64,7 +64,9 @@ A format code that is not rendered leaves `formatSupported` false. The cell's `t
 
 ## Invoices
 
-`invoice()` reads the pages by their labels, as an invoice in a PDF is read, and then asks the formulas, which a page does not have.
+`invoice()` reads the pages by their labels, as an invoice in a PDF is read, and then asks the cells and the formulas, which a page does not have.
+
+**The number and the date.** The cells decide these where they can. A cell whose whole text is a label of the invoice's number or of its date (`Invoice No:`, `Invoice Date`) is paired with the next cell along its row that shows anything. A label that ends its row, as on a form that names each value after it, is paired with the cell before it. The whole of that cell is the number, spaces and all (`A-10045 REV 2`), and a date cell gives its own day, whichever way round its text shows it. Where the page's reading of the same sheet gave something else, the cells have it and a warning says both. Where a label has no such cell, the page's reading stands. A date worked out with `TODAY()` or `NOW()` is the day the file was last saved: it is given at a confidence of 0.35, and a warning names its cell. A date typed as a day its month does not have (`4/31/2031`, `2/30/2031`) is read as the month's last day, at a confidence of no more than 0.7, and a warning says what was typed. It is read only where no date written as a real day is found for the same field.
 
 **The total.** The formulas decide it. Of the formulas that no other formula reads, one shown as money comes before one that is not, and then the one that reaches the most cells is the total. It becomes `fields.invoiceTotal`. Where the labels on the page gave the same amount, the two agree; where they gave another, the formulas have it and a warning says both. The labels are never asked which formula to take: a label that reads as a total is often on a part of the bill. Two things leave the labels' reading as it was: a formula total of nought (a form not filled in yet), and a formula total shown as a plain number (hours added up, a count) beside a labeled amount shown as money.
 

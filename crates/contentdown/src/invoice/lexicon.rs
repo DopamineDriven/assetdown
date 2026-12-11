@@ -95,6 +95,7 @@ pub(crate) const LABELS: &[Label] = &[
   l(InvoiceDate, "Date of Issue", "en"),
   l(InvoiceDate, "Document Date", "en"),
   l(InvoiceDate, "Billing Date", "en"),
+  l(InvoiceDate, "Submitted on", "en"),
   l(InvoiceDate, "Inv. Date", "en"),
   l(InvoiceDate, "Tax Point", "en"),
   l(InvoiceDate, "Datum", "de"),
@@ -556,6 +557,16 @@ fn norm_labels() -> &'static [NormLabel] {
       })
       .collect()
   })
+}
+
+/// Whether a text, normalized, is spelled as some label of the table is, from end to end. A
+/// text that is wholly a label is; so this is the quick way to say that most texts are not.
+pub(crate) fn spells_a_label(text: &str) -> bool {
+  static SPELLINGS: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+    std::sync::OnceLock::new();
+  SPELLINGS
+    .get_or_init(|| norm_labels().iter().map(|nl| nl.norm.as_str()).collect())
+    .contains(normalize(text).as_str())
 }
 
 /// One attempt to match a normalized label at word `start`, given the words' normalized forms:

@@ -46,7 +46,7 @@ pub(crate) fn parse_identifier(text: &str) -> Option<String> {
 
 /// Three all-digit groups split by `/`, `.` or `-` in a day-month-year or year-month-day
 /// arrangement of lengths, whatever the digits say.
-fn is_date_shaped(text: &str) -> bool {
+pub(crate) fn is_date_shaped(text: &str) -> bool {
   let groups: Vec<&str> = text.split(['/', '.', '-']).collect();
   if groups.len() != 3
     || !groups

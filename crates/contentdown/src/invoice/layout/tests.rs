@@ -600,3 +600,163 @@ fn the_last_resort_is_surer_the_less_there_is_to_mistake_its_pick_for() {
   assert!(alone_twice > alone && alone >= few_twice && few_twice > few);
   assert!(few >= several && several > many && many > CONFIDENCE_FLOOR);
 }
+
+#[test]
+fn a_reading_says_which_of_the_pages_given_its_header_fields_came_from() {
+  let mut empty = acme_page();
+  empty.words.clear();
+  empty.lines.clear();
+  assert_eq!(read_pages(&[acme_page()], None).header_page, Some(0));
+  assert_eq!(
+    read_pages(&[empty.clone(), acme_page()], None).header_page,
+    Some(1),
+    "a page with no words is passed over"
+  );
+  let mut invoice = acme_page();
+  invoice.page = 3;
+  assert_eq!(
+    read_pages(&[purchase_order_page(), invoice], None).header_page,
+    Some(1),
+    "the page's place among those given, not its number, and not a purchase order before it"
+  );
+  assert_eq!(read_pages(&[empty], None).header_page, None);
+}
+
+#[test]
+fn a_reading_says_whether_its_amounts_were_found_to_add_up() {
+  // The subtotal and the tax of the page come to its total.
+  let read = read_pages(&[acme_page()], None);
+  assert!(read.reconciled);
+  assert_eq!(
+    read.result.confidence,
+    document_confidence(&read.result.fields, true),
+    "what a reader that changes a key field afterward asks again with"
+  );
+  let read = read_pages(&[page_with_total_line("Total: $50.00")], None);
+  assert!(!read.reconciled, "a total alone adds up to nothing");
+}
+
+#[test]
+fn the_day_an_invoice_says_it_was_submitted_on_is_its_date() {
+  use super::super::testing::page;
+  let submitted = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (50.0, 730.0, 10.0, false, "Submitted on 03/14/2031"),
+    (380.0, 700.0, 10.0, false, "Due date"),
+    (380.0, 686.0, 10.0, false, "04/14/2031"),
+    // A table of work done, each line with a date of its own.
+    (50.0, 640.0, 10.0, false, "Work"),
+    (300.0, 640.0, 10.0, false, "Job Date"),
+    (50.0, 626.0, 10.0, false, "Inspection"),
+    (300.0, 626.0, 10.0, false, "02/20/2031"),
+    (400.0, 300.0, 10.0, false, "Total"),
+    (500.0, 300.0, 10.0, false, "$50.00"),
+  ]);
+  let r = extract_from_pages(&[submitted], None);
+  assert_eq!(
+    r.fields.invoice_date.as_ref().map(|d| d.value.as_str()),
+    Some("2031-03-14"),
+    "not the date of a line of work"
+  );
+  assert_eq!(
+    r.fields.due_date.as_ref().map(|d| d.value.as_str()),
+    Some("2031-04-14")
+  );
+}
+
+#[test]
+fn a_date_written_as_a_day_its_month_does_not_have_is_read_as_the_last_and_said_to_be() {
+  use super::super::testing::page;
+  let slip = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 730.0, 10.0, false, "Invoice Date: 03/14/2031"),
+    (380.0, 700.0, 10.0, false, "Due date"),
+    (380.0, 686.0, 10.0, false, "4/31/2031"),
+    (400.0, 300.0, 10.0, false, "Total"),
+    (500.0, 300.0, 10.0, false, "$50.00"),
+  ]);
+  let r = extract_from_pages(&[slip], None);
+  let due = r.fields.due_date.as_ref().expect("a due date");
+  assert_eq!(due.value, "2031-04-30");
+  assert_eq!(due.text, "4/31/2031");
+  assert_eq!(due.confidence, 0.7);
+  assert!(
+    r.warnings.iter().any(|w| w
+      == "the due date is written `4/31/2031`, a day its month does not have; it was read as the month's last day, 2031-04-30"),
+    "{:?}",
+    r.warnings
+  );
+  // A date written as a day there is, is as sure as it was, and nothing is said of it.
+  let date = r.fields.invoice_date.as_ref().expect("an invoice date");
+  assert_eq!(date.value, "2031-03-14");
+  assert!(date.confidence > 0.9);
+  assert_eq!(
+    r.warnings
+      .iter()
+      .filter(|w| w.contains("does not have"))
+      .count(),
+    1
+  );
+}
+
+#[test]
+fn a_date_written_as_a_day_there_is_comes_before_one_read_as_its_month_s_last() {
+  use super::super::testing::page;
+  let both = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 730.0, 10.0, false, "Due Date: 2/30/2031"),
+    (50.0, 700.0, 10.0, false, "Due date"),
+    (50.0, 686.0, 10.0, false, "03/31/2031"),
+    (400.0, 300.0, 10.0, false, "Total"),
+    (500.0, 300.0, 10.0, false, "$50.00"),
+  ]);
+  let r = extract_from_pages(&[both], None);
+  let due = r.fields.due_date.as_ref().expect("a due date");
+  assert_eq!(due.value, "2031-03-31");
+  assert!(due.confidence > 0.9);
+  assert!(
+    !r.warnings.iter().any(|w| w.contains("does not have")),
+    "{:?}",
+    r.warnings
+  );
+}
+
+#[test]
+fn a_date_is_withheld_once_or_not_at_all_whichever_way_it_was_read() {
+  use super::super::testing::page;
+  let withheld = |r: &InvoiceResult| -> Vec<String> {
+    r.warnings
+      .iter()
+      .filter(|w| w.contains("withheld"))
+      .cloned()
+      .collect()
+  };
+  // A date as written and one past its month's end, each recognized too faintly to report.
+  let mut faint = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 730.0, 10.0, false, "Due Date: 2/30/2031"),
+    (50.0, 700.0, 10.0, false, "Due date"),
+    (50.0, 686.0, 10.0, false, "03/31/2031"),
+  ]);
+  for word in &mut faint.words {
+    word.confidence = Some(0.2);
+  }
+  let r = extract_from_pages(&[faint.clone()], None);
+  assert_eq!(r.fields.due_date, None);
+  assert_eq!(
+    withheld(&r),
+    ["1 field(s) withheld under the 0.3 confidence floor"],
+    "one field, not one for each way of reading it"
+  );
+
+  // The one past its month's end recognized well: it is read, so nothing is withheld.
+  for word in faint.words.iter_mut().filter(|w| w.text != "03/31/2031") {
+    word.confidence = Some(1.0);
+  }
+  let r = extract_from_pages(&[faint], None);
+  assert_eq!(
+    r.fields.due_date.as_ref().map(|d| d.value.as_str()),
+    Some("2031-02-28")
+  );
+  assert_eq!(withheld(&r), Vec::<String>::new());
+}

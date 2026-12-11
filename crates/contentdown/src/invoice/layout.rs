@@ -4,7 +4,7 @@
 
 use super::amounts::{Amount, Separator, has_decimals, parse_amount, written_as_money};
 use super::anchors::{Candidate, MAX_VALUE_TOKENS, Seat, candidates, score};
-use super::dates::parse_date;
+use super::dates::{parse_date, past_month_end};
 use super::identifiers::{parse_identifier, parse_registration, parse_serial};
 use super::lexicon::Hit;
 use super::lexicon::{Field, PageRole, role_of_title};
@@ -22,6 +22,11 @@ use std::collections::HashMap;
 pub(crate) const NO_WORDS_WARNING: &str = "no words on the first page; nothing to read";
 /// A field scoring under this is withheld (counted in a warning) rather than reported.
 pub(crate) const CONFIDENCE_FLOOR: f64 = 0.3;
+/// The most a date is sure of being when it is written as a day its month does not have and
+/// was read as the month's last. The month and the year are as written, and the day is what
+/// was almost certainly meant: whoever meant the first of the next month would have typed
+/// that month.
+const PAST_MONTH_END: f64 = 0.7;
 
 /// The tier the pages with words came from: one tier when they agree, `Mixed` when they differ,
 /// `None` when no page has a word.
@@ -432,18 +437,49 @@ impl<'a> Reader<'a> {
       .collect()
   }
 
+  /// A date a label points at. One written as a day there is, is taken wherever there is one,
+  /// exactly as it was before days past a month's end were read at all. Only where no label
+  /// points at such a date is one written as a day past the end of its month (`4/31`, `2/30`)
+  /// read, as the month's last day: scored as any date is, never surer than `PAST_MONTH_END`,
+  /// and with a warning that says what was written and what was read.
   fn date_field(&mut self, field: Field) -> Option<DateField> {
     let order = self.priors.order;
-    self
-      .best(field, &|t| {
-        parse_date(t, order).map(|(v, unambiguous)| (v, if unambiguous { 1.0 } else { 0.8 }))
-      })
-      .map(|(value, text, confidence, span)| DateField {
+    let sure = |unambiguous: bool| if unambiguous { 1.0 } else { 0.8 };
+    let withheld = self.withheld;
+    let as_written = self.best(field, &|t| {
+      parse_date(t, order).map(|(date, unambiguous)| (date, sure(unambiguous)))
+    });
+    if let Some((value, text, confidence, span)) = as_written {
+      return Some(DateField {
         value,
         text,
         confidence,
         span: Some(span),
-      })
+      });
+    }
+    let past = self.best(field, &|t| {
+      past_month_end(t, order).map(|(date, unambiguous)| (date, sure(unambiguous)))
+    });
+    let Some((value, text, confidence, span)) = past else {
+      // The field is withheld once, whichever of the two readings fell under the floor.
+      self.withheld = self.withheld.min(withheld + 1);
+      return None;
+    };
+    // It is read after all, so it is not one of the fields withheld.
+    self.withheld = withheld;
+    let name = match field {
+      Field::DueDate => "due date",
+      _ => "invoice date",
+    };
+    self.warnings.push(format!(
+      "the {name} is written `{text}`, a day its month does not have; it was read as the month's last day, {value}"
+    ));
+    Some(DateField {
+      value,
+      text,
+      confidence: confidence.min(PAST_MONTH_END),
+      span: Some(span),
+    })
   }
 }
 
@@ -541,6 +577,14 @@ pub struct LastResort {
 pub struct PagesRead {
   pub result: InvoiceResult,
   pub last_resort: Option<LastResort>,
+  /// The place, among the pages given, of the page the header fields were read from: the
+  /// first with words that is the invoice's own. None when no page has a word. A reader that
+  /// holds that page as more than words (a sheet's cells) reads the same one.
+  pub header_page: Option<usize>,
+  /// Whether the amounts the labels gave were found to add up: what the result's confidence
+  /// was asked with, for a reader that changes a key field afterward and asks again (see
+  /// [`document_confidence`]).
+  pub reconciled: bool,
 }
 
 impl PagesRead {
@@ -615,6 +659,8 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
         credit_signals: Vec::new(),
       },
       last_resort: None,
+      header_page: None,
+      reconciled: false,
     };
   };
   let first_page = &pages[first_index];
@@ -791,6 +837,8 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
       credit_signals,
     },
     last_resort,
+    header_page: Some(first_index),
+    reconciled: totals.reconciled,
   }
 }
 

@@ -73,7 +73,7 @@ fn same_line(segments: &[Segment], hit: &Hit, s: &Segment) -> Option<Candidate> 
 }
 
 /// A segment that opens with a label of any field is its own key-value pair, never our value.
-fn is_labeled(hits: &[Hit]) -> bool {
+pub(crate) fn is_labeled(hits: &[Hit]) -> bool {
   hits
     .iter()
     .any(|h| h.start == 0 && h.score >= 0.8 && h.label.field != Field::DocumentTitle)

@@ -13,6 +13,7 @@ mod error;
 mod format;
 mod formula;
 pub mod geometry;
+mod header;
 mod invoice;
 pub mod layout;
 mod meta;

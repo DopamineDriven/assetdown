@@ -249,8 +249,17 @@ pub(crate) enum Holds<'a> {
   MoneyFormula(&'a str, f64),
   /// A formula that was left with text.
   TextFormula(&'a str, &'a str),
+  /// A day, as the serial number a sheet keeps it as, shown month first (`3/4/2031`).
+  Date(f64),
+  /// A day shown day first (`04/03/2031`).
+  DayFirst(f64),
+  /// A formula and the day it was left with, shown month first.
+  DateFormula(&'a str, f64),
 }
-use Holds::{Formula, Money, MoneyFormula, Number, Text, TextFormula};
+use Holds::{Date, DateFormula, DayFirst, Formula, Money, MoneyFormula, Number, Text, TextFormula};
+
+/// A number format of the file's own, as a sheet that shows its days day first has.
+const DAY_FIRST: u32 = 164;
 
 fn styles() -> Styles {
   let xf = |num_fmt_id: u32| Xf {
@@ -262,8 +271,10 @@ fn styles() -> Styles {
     indent: 0,
   };
   Styles {
-    // The second shows a number with two places.
-    xfs: vec![xf(0), xf(4)],
+    // The second shows a number with two places, the third a day month first, and the
+    // fourth a day day first.
+    xfs: vec![xf(0), xf(4), xf(14), xf(DAY_FIRST)],
+    custom_formats: HashMap::from([(DAY_FIRST, "dd/mm/yyyy".to_string())]),
     ..Styles::default()
   }
 }
@@ -279,6 +290,9 @@ pub(crate) fn sheet(name: &str, hidden: bool, cells: &[(&str, Holds<'_>)]) -> Sh
       Formula(text, n) => (Stored::number(*n), 0, Some(text.to_string())),
       MoneyFormula(text, n) => (Stored::number(*n), 1, Some(text.to_string())),
       TextFormula(text, shown) => (Stored::text(shown.to_string()), 0, Some(text.to_string())),
+      Date(serial) => (Stored::number(*serial), 2, None),
+      DayFirst(serial) => (Stored::number(*serial), 3, None),
+      DateFormula(text, serial) => (Stored::number(*serial), 2, Some(text.to_string())),
     };
     let cell = Cell {
       formula,

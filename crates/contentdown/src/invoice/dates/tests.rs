@@ -88,3 +88,66 @@ fn a_day_its_month_does_not_have_is_not_a_date() {
   );
   assert_eq!(iso("29FEB1900", Order::Mdy), None);
 }
+
+fn last(text: &str) -> Option<String> {
+  past_month_end(text, Order::Mdy).map(|(date, _)| date)
+}
+
+#[test]
+fn a_day_past_the_end_of_its_month_is_no_date_until_it_is_asked_for_as_the_month_s_last() {
+  // As written it is no day at all.
+  assert_eq!(iso("4/31/2031", Order::Mdy), None);
+  assert_eq!(last("4/31/2031").as_deref(), Some("2031-04-30"));
+  assert_eq!(last("6/31/2031").as_deref(), Some("2031-06-30"));
+  // Whichever way round, and however it is written.
+  assert_eq!(last("31/4/2031").as_deref(), Some("2031-04-30"));
+  assert_eq!(last("2031-09-31").as_deref(), Some("2031-09-30"));
+  assert_eq!(last("31-Apr-31").as_deref(), Some("2031-04-30"));
+  assert_eq!(last("31NOV2031").as_deref(), Some("2031-11-30"));
+  assert_eq!(last("November 31, 2031").as_deref(), Some("2031-11-30"));
+  assert_eq!(last("31 November 2031").as_deref(), Some("2031-11-30"));
+}
+
+#[test]
+fn february_ends_on_its_twenty_eighth_or_in_a_leap_year_its_twenty_ninth() {
+  for day in ["29", "30", "31"] {
+    assert_eq!(
+      last(&format!("2/{day}/2031")).as_deref(),
+      Some("2031-02-28"),
+      "{day} February of a year that is not a leap year"
+    );
+  }
+  for day in ["30", "31"] {
+    assert_eq!(
+      last(&format!("2/{day}/2032")).as_deref(),
+      Some("2032-02-29"),
+      "{day} February of a leap year"
+    );
+  }
+  assert_eq!(
+    iso("2/29/2032", Order::Mdy),
+    Some(("2032-02-29".into(), true)),
+    "the twenty-ninth of a leap year is a day as written"
+  );
+  assert_eq!(last("2/29/2032"), None);
+  assert_eq!(
+    last("February 30, 2100"),
+    None,
+    "a year no date is read from"
+  );
+}
+
+#[test]
+fn only_a_day_a_month_could_be_thought_to_have_is_taken_for_its_last() {
+  assert_eq!(
+    last("4/30/2031"),
+    None,
+    "a day as written is not past the end"
+  );
+  assert_eq!(last("4/32/2031"), None, "no month has a thirty-second");
+  assert_eq!(last("13/31/2031"), None, "no thirteenth month");
+  assert_eq!(last("31/31/2031"), None);
+  assert_eq!(last("0/31/2031"), None);
+  assert_eq!(last("A-10045"), None);
+  assert_eq!(last(""), None);
+}

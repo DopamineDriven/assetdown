@@ -275,6 +275,14 @@ impl XlsDown {
   /// when the lines do not come to the total. A formula total of nought, and one shown as a
   /// plain number beside a labeled amount shown as money, leave the labels' reading as it
   /// was.
+  ///
+  /// The invoice's number and its date are the cell beside their label, where a label has
+  /// one: the whole of the cell for the number, and a date cell's own day for the date. A
+  /// warning says when the page's reading of the sheet gave something else, and when the
+  /// date is worked out with `TODAY()` or `NOW()`, which makes it the day the file was last
+  /// saved and is given at a low confidence. A date typed as a day its month does not have
+  /// (`4/31/2031`) is read as the month's last day, at a confidence of no more than 0.7, with a
+  /// warning.
   #[napi]
   pub fn invoice(&self, opts: Option<InvoiceOptions>) -> InvoiceResult {
     self.inner.invoice(opts.map(Into::into).as_ref()).into()

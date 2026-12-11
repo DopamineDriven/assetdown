@@ -3,7 +3,9 @@ use contentdown::invoice::{
   FieldSpan, InvoiceDocumentType, InvoiceResult, document_confidence, read_pages,
 };
 
-use crate::testing::Holds::{Formula, Money, MoneyFormula, Number, Text, TextFormula};
+use crate::testing::Holds::{
+  Date, DateFormula, DayFirst, Formula, Money, MoneyFormula, Number, Text, TextFormula,
+};
 use crate::testing::{Holds, an_invoice, one, sheet, workbook};
 use crate::workbook::Workbook;
 
@@ -608,4 +610,386 @@ fn a_workbook_with_no_formulas_and_no_labels_takes_the_page_readers_last_resort(
   let result = summed.invoice(None);
   assert_eq!(result.fields.invoice_total.as_ref().unwrap().value, 355.5);
   assert!(!result.warnings.iter().any(|w| w.contains("last resort")));
+}
+
+/// The fourth of March 2031, the fifth of February, and the sixth, as a sheet keeps days.
+const MARCH_4: f64 = 47911.0;
+const FEBRUARY_5: f64 = 47884.0;
+const FEBRUARY_6: f64 = 47885.0;
+
+fn warned(result: &InvoiceResult, words: &str) -> bool {
+  result
+    .warnings
+    .iter()
+    .any(|warning| warning.contains(words))
+}
+
+/// A date beside its label, far along the row, over a table whose first column is headed
+/// `Date`.
+fn a_date_beside_its_label_over_a_column_of_dates() -> Workbook {
+  one(&[
+    ("A1", Text("Invoice Date:")),
+    ("F1", Date(MARCH_4)),
+    ("A3", Text("Date")),
+    ("B3", Text("Work")),
+    ("C3", Text("Amount")),
+    ("A4", Date(FEBRUARY_5)),
+    ("B4", Text("Inspection")),
+    ("C4", Money(120.0)),
+    ("A5", Date(FEBRUARY_6)),
+    ("B5", Text("Repair")),
+    ("C5", Money(80.0)),
+    ("B6", Text("Total")),
+    ("C6", MoneyFormula("C4+C5", 200.0)),
+  ])
+}
+
+#[test]
+fn a_date_cell_beside_its_label_is_the_invoice_date_over_a_date_under_a_column_heading() {
+  let book = a_date_beside_its_label_over_a_column_of_dates();
+  assert_eq!(
+    read_from_labels(&book)
+      .fields
+      .invoice_date
+      .map(|date| date.value)
+      .as_deref(),
+    Some("2031-02-05"),
+    "the page alone takes the first date under the heading"
+  );
+
+  let result = book.invoice(None);
+  let date = result.fields.invoice_date.as_ref().unwrap();
+  assert_eq!(date.value, "2031-03-04");
+  assert_eq!(date.text, "3/4/2031");
+  assert_eq!(date.span, boxed(&book, 1, &["F1"]));
+  assert!(
+    warned(
+      &result,
+      "the cell beside `Invoice Date:` (Invoice!F1) holds 3/4/2031 (2031-03-04); the reading of the page gave 2/5/2031 (2031-02-05), which was set aside"
+    ),
+    "{:?}",
+    result.warnings
+  );
+}
+
+#[test]
+fn a_date_cell_s_date_is_the_cell_s_own_whichever_way_round_its_text_shows_it() {
+  let book = one(&[("A1", Text("Invoice Date:")), ("D1", DayFirst(MARCH_4))]);
+  assert_eq!(
+    read_from_labels(&book)
+      .fields
+      .invoice_date
+      .map(|date| date.value)
+      .as_deref(),
+    Some("2031-04-03"),
+    "the page alone reads the text month first"
+  );
+  let result = book.invoice(None);
+  let date = result.fields.invoice_date.as_ref().unwrap();
+  assert_eq!(date.value, "2031-03-04");
+  assert_eq!(date.text, "04/03/2031");
+  // The two readings are of the same text, so the warning says what each made of it.
+  assert!(
+    warned(
+      &result,
+      "the cell beside `Invoice Date:` (Invoice!D1) holds 04/03/2031 (2031-03-04); the reading of the page gave 04/03/2031 (2031-04-03), which was set aside"
+    ),
+    "{:?}",
+    result.warnings
+  );
+}
+
+#[test]
+fn the_whole_of_the_cell_beside_its_label_is_the_invoice_number() {
+  let book = one(&[("A1", Text("Invoice No:")), ("B1", Text("A-10045 REV 2"))]);
+  assert_eq!(
+    read_from_labels(&book)
+      .fields
+      .invoice_id
+      .map(|id| id.value)
+      .as_deref(),
+    Some("A-10045"),
+    "the page alone stops at the first word"
+  );
+  let result = book.invoice(None);
+  let id = result.fields.invoice_id.as_ref().unwrap();
+  assert_eq!(id.value, "A-10045 REV 2");
+  assert_eq!(id.text, "A-10045 REV 2");
+  assert_eq!(id.span, boxed(&book, 1, &["B1"]));
+  assert!(
+    warned(
+      &result,
+      "the cell beside `Invoice No:` (Invoice!B1) holds A-10045 REV 2; the reading of the page gave A-10045, which was set aside"
+    ),
+    "{:?}",
+    result.warnings
+  );
+}
+
+#[test]
+fn a_number_cell_beside_its_label_is_the_invoice_number_however_short() {
+  let book = one(&[("A1", Text("INVOICE #")), ("B1", Number(7.0))]);
+  assert_eq!(
+    read_from_labels(&book).fields.invoice_id,
+    None,
+    "the page alone takes one digit for no number"
+  );
+  let result = book.invoice(None);
+  assert_eq!(result.fields.invoice_id.as_ref().unwrap().value, "7");
+  assert!(!warned(&result, "set aside"), "{:?}", result.warnings);
+}
+
+#[test]
+fn where_the_page_read_the_same_the_field_is_as_sure_as_one_gets_and_nothing_is_warned() {
+  let book = one(&[
+    ("A1", Text("Invoice No:")),
+    ("D1", Text("A-10045")),
+    ("A2", Text("Invoice Date:")),
+    ("D2", Date(MARCH_4)),
+  ]);
+  let by_page = read_from_labels(&book);
+  let result = book.invoice(None);
+  let id = result.fields.invoice_id.as_ref().unwrap();
+  let date = result.fields.invoice_date.as_ref().unwrap();
+  assert_eq!(id.value, by_page.fields.invoice_id.unwrap().value);
+  assert_eq!(date.value, by_page.fields.invoice_date.unwrap().value);
+  assert_eq!((id.confidence, date.confidence), (0.99, 0.99));
+  assert!(!warned(&result, "set aside"), "{:?}", result.warnings);
+}
+
+#[test]
+fn of_two_labels_with_a_date_beside_them_the_one_that_says_more_is_believed() {
+  let book = one(&[
+    ("A1", Text("Date:")),
+    ("B1", Date(FEBRUARY_5)),
+    ("A2", Text("Invoice Date:")),
+    ("B2", Date(MARCH_4)),
+  ]);
+  let result = book.invoice(None);
+  assert_eq!(
+    result.fields.invoice_date.as_ref().unwrap().value,
+    "2031-03-04"
+  );
+}
+
+#[test]
+fn a_label_s_value_is_the_next_cell_that_shows_anything_and_never_another_label() {
+  // A row of headings with their values under them: no heading has its value beside it.
+  let book = one(&[
+    ("A1", Text("Invoice No")),
+    ("B1", Text("Date")),
+    ("C1", Text("PO #")),
+    ("A2", Text("A-10045")),
+    ("B2", Date(MARCH_4)),
+    ("C2", Text("PO-77")),
+  ]);
+  let by_page = read_from_labels(&book);
+  let result = book.invoice(None);
+  assert_eq!(result.fields.invoice_id, by_page.fields.invoice_id);
+  assert_eq!(result.fields.invoice_date, by_page.fields.invoice_date);
+
+  // What sits beside a label is not its value when it cannot be one: words where a date is
+  // wanted, a date where a number is.
+  let book = one(&[
+    ("A1", Text("Invoice Date:")),
+    ("B1", Text("see below")),
+    ("A2", Text("Invoice No:")),
+    ("B2", Date(MARCH_4)),
+  ]);
+  let result = book.invoice(None);
+  assert_eq!(result.fields.invoice_id, None);
+  assert_eq!(result.fields.invoice_date, None);
+}
+
+#[test]
+fn the_cells_read_are_those_of_the_sheet_the_page_reader_read() {
+  let pair = [("A1", Text("Invoice No:")), ("B1", Text("A-10045 REV 2"))];
+  // A sheet with nothing on it is passed over, and a hidden one is on no page.
+  let book = workbook(vec![
+    sheet(
+      "Hidden",
+      true,
+      &[("A1", Text("Invoice No:")), ("B1", Text("1 2 3"))],
+    ),
+    sheet("Cover", false, &[]),
+    sheet("Invoice", false, &pair),
+    sheet(
+      "Next",
+      false,
+      &[("A1", Text("Invoice No:")), ("B1", Text("4 5 6"))],
+    ),
+  ]);
+  let result = book.invoice(None);
+  let id = result.fields.invoice_id.as_ref().unwrap();
+  assert_eq!(id.value, "A-10045 REV 2");
+  assert_eq!(id.span, boxed(&book, 2, &["B1"]));
+}
+
+#[test]
+fn a_date_worked_out_as_today_is_the_day_the_file_was_saved_and_a_warning_says_so() {
+  for formula in ["TODAY()", "(today())", "NOW()", "IF(A9=\"\",TODAY(),A9)"] {
+    let book = one(&[
+      ("A1", Text("Invoice Date:")),
+      ("B1", DateFormula(formula, MARCH_4)),
+    ]);
+    let result = book.invoice(None);
+    let date = result.fields.invoice_date.as_ref().unwrap();
+    assert_eq!(date.value, "2031-03-04", "{formula}");
+    assert_eq!(date.confidence, 0.35, "{formula}");
+    assert!(
+      warned(
+        &result,
+        "the invoice date (Invoice!B1) is worked out from today's date"
+      ),
+      "{formula}: {:?}",
+      result.warnings
+    );
+  }
+
+  // A formula that names no such function is a date like any other.
+  let book = one(&[
+    ("A1", Text("Invoice Date:")),
+    ("B1", DateFormula("A9+30", MARCH_4)),
+  ]);
+  let result = book.invoice(None);
+  assert!(result.fields.invoice_date.as_ref().unwrap().confidence > 0.9);
+  assert!(!warned(&result, "today's date"), "{:?}", result.warnings);
+}
+
+#[test]
+fn a_date_the_page_alone_read_is_warned_of_the_same_way_when_its_cell_is_today_s() {
+  // Under its heading, with nothing beside the heading: no pair of cells, so the page's
+  // reading stands, and the cell it came from is still asked.
+  let book = one(&[
+    ("A1", Text("Invoice Date")),
+    ("A2", DateFormula("TODAY()", MARCH_4)),
+  ]);
+  let result = book.invoice(None);
+  let date = result.fields.invoice_date.as_ref().unwrap();
+  assert_eq!(date.value, "2031-03-04");
+  assert_eq!(date.confidence, 0.35);
+  assert!(
+    warned(
+      &result,
+      "the invoice date (Invoice!A2) is worked out from today's date"
+    ),
+    "{:?}",
+    result.warnings
+  );
+}
+
+#[test]
+fn a_document_is_as_sure_as_its_fields_are_once_the_cells_have_been_read() {
+  let book = one(&[
+    ("A1", Text("Invoice Date:")),
+    ("B1", DateFormula("TODAY()", MARCH_4)),
+  ]);
+  let result = book.invoice(None);
+  assert_eq!(
+    result.confidence,
+    document_confidence(&result.fields, false),
+    "the date is the only key field, and the document is no surer than it"
+  );
+  assert_eq!(result.confidence, 0.35);
+}
+
+#[test]
+fn a_date_written_after_its_label_in_the_same_cell_is_the_page_reader_s_to_read() {
+  // The day the invoice says it was submitted on, the day it is due under a heading, and a
+  // table of work whose lines have days of their own. No label has a cell beside it.
+  let book = one(&[
+    ("A1", Text("Submitted on 03/14/2031")),
+    ("D3", Text("Due date")),
+    ("D4", Date(47952.0)),
+    ("A6", Text("Work")),
+    ("C6", Text("Job Date")),
+    ("A7", Text("Inspection")),
+    ("C7", Date(FEBRUARY_5)),
+  ]);
+  let result = book.invoice(None);
+  assert_eq!(result.fields, read_from_labels(&book).fields);
+  assert_eq!(
+    result
+      .fields
+      .invoice_date
+      .as_ref()
+      .map(|d| d.value.as_str()),
+    Some("2031-03-14")
+  );
+  assert_eq!(
+    result.fields.due_date.as_ref().map(|d| d.value.as_str()),
+    Some("2031-04-14")
+  );
+}
+
+#[test]
+fn a_date_typed_as_a_day_its_month_does_not_have_is_read_as_the_month_s_last_day() {
+  // A sheet keeps such a date as text, since it is no day: the thirty-first of April under
+  // its heading, and the thirtieth of February beside its label.
+  let book = one(&[
+    ("A1", Text("Invoice Date:")),
+    ("D1", Text("2/30/2031")),
+    ("D3", Text("Due date")),
+    ("D4", Text("4/31/2031")),
+  ]);
+  let result = book.invoice(None);
+  let date = result
+    .fields
+    .invoice_date
+    .as_ref()
+    .expect("an invoice date");
+  let due = result.fields.due_date.as_ref().expect("a due date");
+  assert_eq!(
+    (date.value.as_str(), date.text.as_str()),
+    ("2031-02-28", "2/30/2031")
+  );
+  assert_eq!(
+    (due.value.as_str(), due.text.as_str()),
+    ("2031-04-30", "4/31/2031")
+  );
+  assert_eq!((date.confidence, due.confidence), (0.7, 0.7));
+  assert!(
+    warned(
+      &result,
+      "the invoice date is written `2/30/2031`, a day its month does not have; it was read as the month's last day, 2031-02-28"
+    ) && warned(
+      &result,
+      "the due date is written `4/31/2031`, a day its month does not have; it was read as the month's last day, 2031-04-30"
+    ),
+    "{:?}",
+    result.warnings
+  );
+}
+
+#[test]
+fn a_form_that_names_its_values_after_them_is_read_by_its_cells() {
+  // The values in one column, and what each is in a column further along the row.
+  let book = one(&[
+    ("A2", Text("ACME Aviation Services")),
+    ("A4", Text("Wichita, KS 67209")),
+    ("H4", Date(MARCH_4)),
+    ("L4", Text("BILLING DATE")),
+    ("H6", Text("A-10045 REV 2")),
+    ("L6", Text("INVOICE #")),
+  ]);
+  let by_page = read_from_labels(&book);
+  assert_eq!(
+    (by_page.fields.invoice_id, by_page.fields.invoice_date),
+    (None, None),
+    "the page alone looks for a value after its label"
+  );
+
+  let result = book.invoice(None);
+  let id = result.fields.invoice_id.as_ref().expect("a number");
+  let date = result.fields.invoice_date.as_ref().expect("a date");
+  assert_eq!(id.value, "A-10045 REV 2");
+  assert_eq!(id.span, boxed(&book, 1, &["H6"]));
+  assert_eq!(
+    (date.value.as_str(), date.text.as_str()),
+    ("2031-03-04", "3/4/2031")
+  );
+  assert_eq!(date.span, boxed(&book, 1, &["H4"]));
+  assert_eq!((id.confidence, date.confidence), (0.95, 0.95));
+  assert_eq!(result.fields.due_date, None, "the sheet states none");
+  assert!(!warned(&result, "set aside"), "{:?}", result.warnings);
 }

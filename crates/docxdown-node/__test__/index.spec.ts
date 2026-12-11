@@ -10,6 +10,8 @@ import {
   docxAnnotationsAsync,
   docxBlocks,
   docxBlocksAsync,
+  docxCharts,
+  docxChartsAsync,
   docxDocument,
   docxDocumentAsync,
   docxFormFields,
@@ -666,22 +668,171 @@ describe("images", () => {
       assert.deepEqual(counts, { "image/jpeg": 6, "image/gif": 1 });
     }
   );
-  it("should report a vector picture without a size in pixels", {}, () => {
-    const images = new DocxDown(t.getFixtureBuff("Harvati-2003.docx")).images();
-    assert.deepEqual(
-      images.map((image) => [
-        image.page,
-        image.mime,
-        image.width,
-        image.height
-      ]),
-      [
-        [1, "image/emf", undefined, undefined],
-        [4, "image/emf", undefined, undefined],
-        [5, "image/emf", undefined, undefined]
-      ]
-    );
+  it(
+    "should give a metafile that wraps one bitmap that bitmap's size in pixels",
+    {},
+    () => {
+      const images = new DocxDown(
+        t.getFixtureBuff("Harvati-2003.docx")
+      ).images();
+      assert.deepEqual(
+        images.map((image) => [
+          image.page,
+          image.mime,
+          image.metafile,
+          image.width,
+          image.height
+        ]),
+        [
+          [1, "image/emf", "bitmap", 444, 268],
+          [4, "image/emf", "bitmap", 711, 474],
+          [5, "image/emf", "bitmap", 746, 409]
+        ]
+      );
+    }
+  );
+  it(
+    "should say what a metafile holds for a metafile alone, and whether a picture is cropped",
+    {},
+    () => {
+      let metafiles = 0;
+      let pictures = 0;
+      for (const [name] of t.known) {
+        for (const image of docxImages(t.getFixtureBuff(name))) {
+          pictures += 1;
+          // No public fixture crops a picture, or keeps one beside a drawing it stands in for.
+          assert.equal(image.cropped, false, `${name}: ${image.name}`);
+          assert.equal(image.vector, undefined, `${name}: ${image.name}`);
+          if (image.mime === "image/emf" || image.mime === "image/wmf") {
+            metafiles += 1;
+            assert.equal(image.metafile, "bitmap", `${name}: ${image.name}`);
+          } else {
+            assert.equal(image.metafile, undefined, `${name}: ${image.name}`);
+          }
+        }
+      }
+      assert.deepEqual([pictures, metafiles], [14, 3]);
+    }
+  );
+});
+
+describe("what Word prints", () => {
+  it(
+    "should say of every header and footer whether a section prints it",
+    {},
+    () => {
+      const used = Array.of<readonly [string, string, boolean]>();
+      for (const [name] of t.known) {
+        const document = docxDocument(t.getFixtureBuff(name));
+        for (const part of [...document.headers, ...document.footers]) {
+          used.push([name, part.name, part.inUse] as const);
+        }
+      }
+      assert.deepEqual(used, [
+        [
+          "Catullus-and-Lucan-on-Pompey-and-Caesar.docx",
+          "word/header1.xml",
+          true
+        ],
+        ["Lucans-Pharsalia-1.129-157.docx", "word/header1.xml", true],
+        ["Poem-29.docx", "word/header1.xml", true]
+      ]);
+    }
+  );
+  it(
+    "should mark hidden text and stored field results only where there are any",
+    {},
+    () => {
+      // No public fixture hides text or stores a page number, so neither flag is ever present.
+      let runs = 0;
+      const count = (inlines: Inline[]) => {
+        for (const inline of inlines) {
+          if (inline.type === "link") {
+            count(inline.inlines);
+          } else if (inline.type === "text") {
+            runs += 1;
+            assert.equal(inline.hidden, undefined);
+            assert.equal(inline.recomputed, undefined);
+          }
+        }
+      };
+      for (const [name] of t.known) {
+        const document = docxDocument(t.getFixtureBuff(name));
+        const parts = [...document.headers, ...document.footers];
+        for (const blocks of [document.blocks, ...parts.map((p) => p.blocks)]) {
+          for (const paragraph of t.paragraphs(blocks)) {
+            count(paragraph.inlines);
+          }
+        }
+      }
+      assert.ok(runs > 1000, `${runs} runs of text`);
+    }
+  );
+});
+
+describe("limits", () => {
+  it(
+    "should refuse a document past a bound the caller lowered, naming the bound",
+    {},
+    async () => {
+      assert.throws(() => new DocxDown(sample, { limits: { entries: 1 } }), {
+        message: /^limit exceeded: the package has \d+ entries; the limit is 1$/
+      });
+      assert.throws(() => new DocxDown(sample, { limits: { xmlNodes: 10 } }), {
+        message: "limit exceeded: a part holds more than 10 XML nodes"
+      });
+      await assert.rejects(
+        DocxDown.openAsync(sample, { limits: { entries: 1 } }),
+        { message: /^limit exceeded: / }
+      );
+    }
+  );
+  it("should read the same document under bounds the caller raised", {}, () => {
+    const raised = new DocxDown(sample, {
+      limits: {
+        inputBytes: 2 ** 31,
+        entries: 100_000,
+        partBytes: 2 ** 31,
+        totalBytes: 2 ** 33,
+        xmlNodes: 50_000_000
+      }
+    });
+    assert.equal(raised.text(), doc.text());
   });
+  it(
+    "should refuse a bound that is not a whole number of 0 or more",
+    {},
+    async () => {
+      assert.throws(() => new DocxDown(sample, { limits: { partBytes: -1 } }), {
+        message: "limit must be a whole number of 0 or more: partBytes"
+      });
+      assert.throws(() => new DocxDown(sample, { limits: { entries: 1.5 } }), {
+        message: "limit must be a whole number of 0 or more: entries"
+      });
+      await assert.rejects(
+        DocxDown.openAsync(sample, { limits: { totalBytes: Number.NaN } }),
+        { message: "limit must be a whole number of 0 or more: totalBytes" }
+      );
+    }
+  );
+});
+
+describe("charts", () => {
+  it(
+    "should give no charts for a document that holds none, every way it is asked",
+    {},
+    async () => {
+      // No public fixture holds a chart: what a chart reads as is tested where one can be made.
+      assert.deepEqual(doc.charts(), []);
+      assert.deepEqual(await doc.chartsAsync(), []);
+      assert.deepEqual(docxCharts(sample), []);
+      assert.deepEqual(await docxChartsAsync(sample), []);
+      assert.deepEqual(doc.document().charts, []);
+      for (const [name] of t.known) {
+        assert.deepEqual(docxCharts(t.getFixtureBuff(name)), [], name);
+      }
+    }
+  );
 });
 
 describe("annotations", () => {

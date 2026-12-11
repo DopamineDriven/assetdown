@@ -22,6 +22,11 @@ pub struct Placement {
   pub display_width: Option<f64>,
   pub display_height: Option<f64>,
   pub alt_text: Option<String>,
+  /// Only part of the picture is shown here: the document crops it.
+  pub cropped: bool,
+  /// The SVG the picture is drawn from, when the file keeps one beside the raster copy that
+  /// `image` is: index into [`Document::images`].
+  pub vector: Option<u32>,
 }
 
 fn collect(blocks: &[Block], part: PartKind, page: Option<u32>, out: &mut Vec<Placement>) {
@@ -40,6 +45,8 @@ fn collect(blocks: &[Block], part: PartKind, page: Option<u32>, out: &mut Vec<Pl
           display_width: used.display_width,
           display_height: used.display_height,
           alt_text: used.alt_text.clone(),
+          cropped: used.cropped,
+          vector: used.vector,
         });
       }
     });

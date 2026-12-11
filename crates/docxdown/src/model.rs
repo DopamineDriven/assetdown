@@ -1,6 +1,6 @@
 //! A document as plain data: blocks in reading order, and what hangs off them.
 
-use ooxmldown::DocProps;
+use ooxmldown::{Chart, DocProps, MetafileContent};
 
 /// One thing in the flow of a document.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +55,8 @@ pub enum Inline {
   NoteRef(u32),
   /// Index into [`Document::comments`].
   CommentRef(u32),
+  /// Index into [`Document::charts`].
+  Chart(u32),
   Break(BreakKind),
   Tab,
 }
@@ -86,6 +88,11 @@ pub struct TextRun {
   /// In points.
   pub size: Option<f64>,
   pub font: Option<String>,
+  /// Word does not print it: the run, or a style it takes from, is marked hidden.
+  pub hidden: bool,
+  /// The text is the stored result of a field Word works out again whenever it prints: a page
+  /// number, a page count, a date, or a time. What is printed may differ from it.
+  pub recomputed: bool,
 }
 
 /// A hyperlink over a stretch of the paragraph.
@@ -109,6 +116,12 @@ pub struct ImageRef {
   pub display_width: Option<f64>,
   pub display_height: Option<f64>,
   pub alt_text: Option<String>,
+  /// Only part of the picture is shown here: the document crops it.
+  pub cropped: bool,
+  /// The SVG the picture is drawn from, when the file keeps one beside the raster copy that
+  /// `image` is, as Word stores an icon: index into [`Document::images`]. An application that
+  /// can draws the SVG, and paints no picture.
+  pub vector: Option<u32>,
   /// The page it is placed on.
   pub page: u32,
 }
@@ -217,6 +230,22 @@ pub struct Part {
   pub blocks: Vec<Block>,
 }
 
+/// A chart where it is used, as the data it plots: the values the application last showed.
+/// Nothing is drawn, and the workbook kept behind the chart is not opened.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartUse {
+  /// The part's path in the package: `word/charts/chart1.xml`.
+  pub name: String,
+  /// Its title, whether it shows a legend, and its series. Empty when the part could not be
+  /// read, which a warning says.
+  pub chart: Chart,
+  /// The size it is shown at, in points.
+  pub display_width: Option<f64>,
+  pub display_height: Option<f64>,
+  /// The page it is placed on.
+  pub page: u32,
+}
+
 /// A picture the document holds, once however often it is used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -224,9 +253,14 @@ pub struct Image {
   pub name: String,
   /// From the bytes themselves; absent for a linked picture or a format that is not recognized.
   pub mime: Option<&'static str>,
-  /// Pixels, for raster formats whose header states them.
+  /// The size the picture's own header states. Pixels for a raster format, and for a metafile
+  /// that is one bitmap in a wrapper. For any other vector picture, the extent it declares, in
+  /// its own units: an SVG's user units, an EMF's device units, the units of a WMF's placeable
+  /// header. Absent when the header states none.
   pub width: Option<u32>,
   pub height: Option<u32>,
+  /// What the picture holds when it is an EMF or a WMF.
+  pub metafile: Option<MetafileContent>,
   /// The bytes as stored. Empty for a linked picture, which lives outside the file.
   pub data: Vec<u8>,
   pub linked: bool,
@@ -266,6 +300,11 @@ pub struct Field {
 /// A whole document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
+  /// The path of the main part in the package: `word/document.xml`, nearly always.
+  pub main_part: String,
+  /// The parts the document was read from, the main part first: its styles, numbering and
+  /// settings, its notes and comments, and its headers and footers. Pictures are in `images`.
+  pub parts: Vec<String>,
   pub props: DocProps,
   /// The default language of the text, from the styles: `en-US`.
   pub language: Option<String>,
@@ -275,6 +314,9 @@ pub struct Document {
   pub is_template: bool,
   /// The document carries tracked insertions or deletions.
   pub has_tracked_changes: bool,
+  /// The document tells odd and even pages apart, so a section's even-page header and footer
+  /// are printed.
+  pub odd_and_even: bool,
   pub sections: Vec<Section>,
   pub blocks: Vec<Block>,
   pub headers: Vec<Part>,
@@ -282,6 +324,8 @@ pub struct Document {
   pub notes: Vec<Note>,
   pub comments: Vec<Comment>,
   pub images: Vec<Image>,
+  /// Every place a chart is used, in the order the reader met them.
+  pub charts: Vec<ChartUse>,
   pub fields: Vec<Field>,
   /// How many pages the reader counted; see [`crate::pages`].
   pub page_count: u32,

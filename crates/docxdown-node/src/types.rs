@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use docxdown::{Document, Options, View, column_letters};
-use napi::bindgen_prelude::Buffer;
+use docxdown::{Document, Limits, Options, View, column_letters};
+use napi::bindgen_prelude::{Buffer, Error, Result};
 use napi_derive::napi;
 
 // ── Options ───────────────────────────────────────────────────────
@@ -20,21 +20,79 @@ pub enum TrackedView {
   Original,
 }
 
+/// How much of a package is read before the reader refuses it with `limit exceeded: …`. Each
+/// bound left out keeps its default; a caller that trusts its documents can raise any of them.
+#[derive(Debug, Clone, Copy, Default)]
+#[napi(object)]
+pub struct DocxLimits {
+  /// The file as handed in, in bytes (default 64 MiB).
+  pub input_bytes: Option<f64>,
+  /// Entries in the package (default 10,000).
+  pub entries: Option<f64>,
+  /// One part once inflated, in bytes (default 64 MiB).
+  pub part_bytes: Option<f64>,
+  /// Every part read, inflated, in bytes; a part read twice counts twice (default 256 MiB).
+  pub total_bytes: Option<f64>,
+  /// XML nodes in one part (default 5,000,000).
+  pub xml_nodes: Option<f64>,
+}
+
 /// How a document is read.
 #[derive(Debug, Clone, Default)]
 #[napi(object)]
 pub struct DocxOptions {
   /// Which side of the tracked changes to read (default `final`).
   pub view: Option<TrackedView>,
+  /// The reader's bounds, for raising or lowering any of them.
+  pub limits: Option<DocxLimits>,
 }
 
-/// The reader's options for what JavaScript passed, which may be nothing.
-pub(crate) fn options_of(opts: Option<DocxOptions>) -> Options {
-  let view = match opts.and_then(|opts| opts.view) {
+/// A bound JavaScript passed, as the whole number it must be.
+fn whole(value: f64, name: &str) -> Result<u64> {
+  if !value.is_finite() || value < 0.0 || value.fract() != 0.0 {
+    return Err(Error::from_reason(format!(
+      "limit must be a whole number of 0 or more: {name}"
+    )));
+  }
+  // Whole and 0 or more, so the cast loses nothing; past the top of the type it stops there.
+  Ok(value as u64)
+}
+
+/// The reader's bounds for what JavaScript passed: the defaults, with each one stated put in
+/// its place. A bound past what the type can hold is the largest the type can hold.
+fn limits_of(limits: Option<DocxLimits>) -> Result<Limits> {
+  let defaults = Limits::default();
+  let Some(limits) = limits else {
+    return Ok(defaults);
+  };
+  let bytes = |value: Option<f64>, name: &str, default: usize| {
+    value.map_or(Ok(default), |value| {
+      whole(value, name).map(|whole| usize::try_from(whole).unwrap_or(usize::MAX))
+    })
+  };
+  Ok(Limits {
+    input_bytes: bytes(limits.input_bytes, "inputBytes", defaults.input_bytes)?,
+    entries: bytes(limits.entries, "entries", defaults.entries)?,
+    part_bytes: bytes(limits.part_bytes, "partBytes", defaults.part_bytes)?,
+    total_bytes: bytes(limits.total_bytes, "totalBytes", defaults.total_bytes)?,
+    xml_nodes: limits.xml_nodes.map_or(Ok(defaults.xml_nodes), |value| {
+      whole(value, "xmlNodes").map(|whole| u32::try_from(whole).unwrap_or(u32::MAX))
+    })?,
+  })
+}
+
+/// The reader's options for what JavaScript passed, which may be nothing. A bound that is not a
+/// whole number of 0 or more is an error that names it.
+pub(crate) fn options_of(opts: Option<DocxOptions>) -> Result<Options> {
+  let opts = opts.unwrap_or_default();
+  let view = match opts.view {
     Some(TrackedView::Original) => View::Original,
     Some(TrackedView::Final) | None => View::Final,
   };
-  Options { view }
+  Ok(Options {
+    view,
+    limits: limits_of(opts.limits)?,
+  })
 }
 
 // ── Paper ─────────────────────────────────────────────────────────
@@ -352,6 +410,11 @@ pub enum Inline {
     /// In points.
     size: Option<f64>,
     font: Option<String>,
+    /// Word does not print it: the run, or a style it takes from, is marked hidden.
+    hidden: Option<bool>,
+    /// The text is the stored result of a field Word works out again whenever it prints: a
+    /// page number, a page count, a date, or a time. What is printed may differ from it.
+    recomputed: Option<bool>,
   },
   /// A hyperlink over a stretch of the paragraph: `uri` for an address outside the document,
   /// `dest` for a bookmark inside it.
@@ -382,6 +445,10 @@ pub enum Inline {
   /// The point a comment is attached at: the comment's `id`.
   CommentRef {
     comment: i64,
+  },
+  /// A chart, where it stands: its place in `charts()`.
+  Chart {
+    chart: u32,
   },
   Break {
     kind: BreakKind,
@@ -457,6 +524,8 @@ fn inlines_of(document: &Document, inlines: &[docxdown::Inline]) -> Vec<Inline> 
         },
         size: run.size,
         font: run.font.clone(),
+        hidden: set(run.hidden),
+        recomputed: set(run.recomputed),
       },
       docxdown::Inline::Link(link) => Inline::Link {
         uri: link.uri.clone(),
@@ -478,6 +547,7 @@ fn inlines_of(document: &Document, inlines: &[docxdown::Inline]) -> Vec<Inline> 
         page: used.page,
       },
       docxdown::Inline::NoteRef(note) => Inline::NoteRef { note: *note },
+      docxdown::Inline::Chart(chart) => Inline::Chart { chart: *chart },
       docxdown::Inline::CommentRef(comment) => Inline::CommentRef {
         comment: document
           .comments
@@ -686,6 +756,28 @@ impl From<docxdown::PartKind> for PartKind {
   }
 }
 
+/// The SVG a picture is drawn from.
+#[napi(object, object_from_js = false)]
+pub struct DocxVector {
+  /// The part's path in the package: `word/media/image2.svg`.
+  pub name: String,
+  pub mime: Option<String>,
+  /// The bytes as the document stores them.
+  pub data: Buffer,
+}
+
+/// What a metafile holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[napi(string_enum = "lowercase")]
+pub enum MetafileKind {
+  /// One bitmap and nothing drawn: a picture in a wrapper. `width` and `height` are its pixels.
+  Bitmap,
+  /// Lines, shapes, or text, and no bitmap.
+  Drawing,
+  /// A bitmap with something drawn beside it, or more than one bitmap.
+  Mixed,
+}
+
 /// A picture where it is placed: one entry for each place a picture is used.
 #[napi(object, object_from_js = false)]
 pub struct DocxImage {
@@ -701,9 +793,14 @@ pub struct DocxImage {
   /// The format, read from the bytes themselves; absent for a linked picture or a format that is
   /// not recognized.
   pub mime: Option<String>,
-  /// Pixels, read from the picture's own header; absent for vector formats.
+  /// The size the picture's own header states. Pixels for a raster format, and for a metafile
+  /// that wraps one bitmap. For any other vector picture, the extent it declares, in its own
+  /// units: an SVG's user units, an EMF's device units, the units of a WMF's placeable header.
+  /// Absent when the header states none.
   pub width: Option<u32>,
   pub height: Option<u32>,
+  /// What the picture holds when it is an EMF or a WMF; absent for every other format.
+  pub metafile: Option<MetafileKind>,
   /// The bytes as the document stores them, not re-encoded. Empty for a linked picture, which
   /// lives outside the file.
   pub data: Buffer,
@@ -713,6 +810,11 @@ pub struct DocxImage {
   pub display_width: Option<f64>,
   pub display_height: Option<f64>,
   pub alt_text: Option<String>,
+  /// Only part of the picture is shown here: the document crops it.
+  pub cropped: bool,
+  /// The SVG the picture is drawn from, when the file keeps one beside the raster copy that
+  /// `data` is, as Word stores an icon.
+  pub vector: Option<DocxVector>,
 }
 
 pub(crate) fn images_of(document: &Document) -> Vec<DocxImage> {
@@ -729,11 +831,25 @@ pub(crate) fn images_of(document: &Document) -> Vec<DocxImage> {
         mime: image.mime.map(str::to_owned),
         width: image.width,
         height: image.height,
+        metafile: image.metafile.map(|content| match content {
+          docxdown::MetafileContent::Bitmap { .. } => MetafileKind::Bitmap,
+          docxdown::MetafileContent::Drawing => MetafileKind::Drawing,
+          docxdown::MetafileContent::Mixed => MetafileKind::Mixed,
+        }),
         data: image.data.clone().into(),
         linked: image.linked,
         display_width: placement.display_width,
         display_height: placement.display_height,
         alt_text: placement.alt_text,
+        cropped: placement.cropped,
+        vector: placement
+          .vector
+          .and_then(|at| document.images.get(at as usize))
+          .map(|svg| DocxVector {
+            name: svg.name.clone(),
+            mime: svg.mime.map(str::to_owned),
+            data: svg.data.clone().into(),
+          }),
       })
     })
     .collect()
@@ -897,6 +1013,98 @@ pub(crate) fn notes_of(document: &Document) -> Vec<DocxNote> {
     .collect()
 }
 
+// ── Charts ────────────────────────────────────────────────────────
+
+/// What sort of chart a series is drawn as. The 3-D forms are the same kinds, and the newer
+/// kinds (a waterfall, a funnel, a treemap) are `other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[napi(string_enum = "lowercase")]
+pub enum ChartKind {
+  Area,
+  Bar,
+  Bubble,
+  Doughnut,
+  Line,
+  Pie,
+  Radar,
+  Scatter,
+  Stock,
+  Surface,
+  Other,
+}
+
+/// One series of a chart, as the values the application last showed. A chart that mixes kinds
+/// (bars with a line over them) has series of each.
+#[napi(object, object_from_js = false)]
+pub struct ChartSeries {
+  pub kind: ChartKind,
+  pub name: Option<String>,
+  /// The label of each point: a category, or the x value of a scatter or bubble point as
+  /// written.
+  pub categories: Vec<String>,
+  /// The value of each point; `null` where the file holds none.
+  pub values: Vec<Option<f64>>,
+}
+
+/// A chart in a document, as data: the values the application last showed. Nothing is drawn,
+/// and the workbook kept behind the chart is not opened.
+#[napi(object, object_from_js = false)]
+pub struct DocxChart {
+  /// The chart's place among the document's charts, from 0: what a `chart` inline names.
+  pub index: u32,
+  /// The page the chart is placed on, by the reader's page count.
+  pub page: u32,
+  /// The part's path in the package: `word/charts/chart1.xml`.
+  pub name: String,
+  /// The size it is shown at, in points.
+  pub display_width: Option<f64>,
+  pub display_height: Option<f64>,
+  pub title: Option<String>,
+  /// The chart shows a legend, which names each series, or each slice of a pie.
+  pub legend: bool,
+  pub series: Vec<ChartSeries>,
+}
+
+pub(crate) fn charts_of(document: &Document) -> Vec<DocxChart> {
+  document
+    .charts
+    .iter()
+    .zip(0u32..)
+    .map(|(used, index)| DocxChart {
+      index,
+      page: used.page,
+      name: used.name.clone(),
+      display_width: used.display_width,
+      display_height: used.display_height,
+      title: used.chart.title.clone(),
+      legend: used.chart.legend,
+      series: used
+        .chart
+        .series
+        .iter()
+        .map(|series| ChartSeries {
+          kind: match series.kind {
+            docxdown::ChartKind::Area => ChartKind::Area,
+            docxdown::ChartKind::Bar => ChartKind::Bar,
+            docxdown::ChartKind::Bubble => ChartKind::Bubble,
+            docxdown::ChartKind::Doughnut => ChartKind::Doughnut,
+            docxdown::ChartKind::Line => ChartKind::Line,
+            docxdown::ChartKind::Pie => ChartKind::Pie,
+            docxdown::ChartKind::Radar => ChartKind::Radar,
+            docxdown::ChartKind::Scatter => ChartKind::Scatter,
+            docxdown::ChartKind::Stock => ChartKind::Stock,
+            docxdown::ChartKind::Surface => ChartKind::Surface,
+            docxdown::ChartKind::Other => ChartKind::Other,
+          },
+          name: series.name.clone(),
+          categories: series.categories.clone(),
+          values: series.values.clone(),
+        })
+        .collect(),
+    })
+    .collect()
+}
+
 // ── The whole document ────────────────────────────────────────────
 
 /// A header or a footer.
@@ -907,15 +1115,22 @@ pub struct DocxPart {
   /// Its text, one line per paragraph.
   pub text: String,
   pub blocks: Vec<Block>,
+  /// A section prints it. A package can hold a header or a footer that no page shows: one for
+  /// the first page of a section with no title page, one for even pages in a document that
+  /// does not tell odd and even pages apart.
+  pub in_use: bool,
 }
 
-fn parts_of(document: &Document, parts: &[docxdown::Part]) -> Vec<DocxPart> {
+/// `parts` for JavaScript, each marked as printed when its place is among `in_use`.
+fn parts_of(document: &Document, parts: &[docxdown::Part], in_use: &[u32]) -> Vec<DocxPart> {
   parts
     .iter()
-    .map(|part| DocxPart {
+    .zip(0u32..)
+    .map(|(part, place)| DocxPart {
       name: part.name.clone(),
       text: lines_of(&part.blocks),
       blocks: blocks_from(document, &part.blocks),
+      in_use: in_use.contains(&place),
     })
     .collect()
 }
@@ -935,6 +1150,7 @@ pub struct DocxDocument {
   pub annotations: Vec<DocxAnnotation>,
   pub form_fields: Vec<DocxFormField>,
   pub notes: Vec<DocxNote>,
+  pub charts: Vec<DocxChart>,
   pub headers: Vec<DocxPart>,
   pub footers: Vec<DocxPart>,
 }
@@ -951,7 +1167,8 @@ pub(crate) fn document_of(document: &Document) -> DocxDocument {
     annotations: annotations_of(document),
     form_fields: form_fields_of(document),
     notes: notes_of(document),
-    headers: parts_of(document, &document.headers),
-    footers: parts_of(document, &document.footers),
+    charts: charts_of(document),
+    headers: parts_of(document, &document.headers, &document.headers_in_use()),
+    footers: parts_of(document, &document.footers, &document.footers_in_use()),
   }
 }

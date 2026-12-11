@@ -43,6 +43,8 @@ pub struct ChartSeries {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chart {
   pub title: Option<String>,
+  /// The chart shows a legend, which names each series.
+  pub legend: bool,
   pub series: Vec<ChartSeries>,
 }
 
@@ -137,15 +139,75 @@ fn series(node: Node<'_, '_>, kind: ChartKind) -> ChartSeries {
   }
 }
 
-/// Reads a chart part. A part that is XML but holds no chart gives a chart with no series.
+/// The points one dimension of a newer chart's data holds, in order, with `None` where the
+/// list skips an index. A point here is written as the text of its element.
+fn listed(dimension: Node<'_, '_>) -> Vec<Option<String>> {
+  // Of a label with several levels, the first is the innermost.
+  let Some(level) = child(dimension, "lvl") else {
+    return Vec::new();
+  };
+  let points: Vec<(usize, String)> = level
+    .children()
+    .filter(|n| named(*n, "pt"))
+    .filter_map(|point| {
+      let index = point.attribute("idx")?.trim().parse::<usize>().ok()?;
+      (index < MAX_POINTS).then(|| (index, point.text().unwrap_or("").to_owned()))
+    })
+    .collect();
+  let stated = level
+    .attribute("ptCount")
+    .and_then(|count| count.trim().parse::<usize>().ok());
+  let seen = points.iter().map(|(index, _)| index + 1).max().unwrap_or(0);
+  let mut out = vec![None; stated.unwrap_or(seen).max(seen).min(MAX_POINTS)];
+  for (index, value) in points {
+    if let Some(slot) = out.get_mut(index) {
+      *slot = Some(value);
+    }
+  }
+  out
+}
+
+/// A series of a newer chart (a waterfall, a funnel, a treemap, and their like). Its data
+/// stands apart from it in the part, under an id the series names.
+fn newer_series(node: Node<'_, '_>, space: Node<'_, '_>) -> ChartSeries {
+  let id = child(node, "dataId").and_then(|data| data.attribute("val"));
+  let data = child(space, "chartData")
+    .into_iter()
+    .flat_map(|all| all.children())
+    .find(|data| named(*data, "data") && data.attribute("id") == id && id.is_some());
+  let dimension = |name: &str| {
+    data
+      .and_then(|data| child(data, name))
+      .map(listed)
+      .unwrap_or_default()
+  };
+  ChartSeries {
+    // These kinds have no name among the kinds a series is drawn as.
+    kind: ChartKind::Other,
+    name: child(node, "tx").and_then(written),
+    categories: dimension("strDim")
+      .into_iter()
+      .map(Option::unwrap_or_default)
+      .collect(),
+    values: dimension("numDim")
+      .into_iter()
+      .map(|value| value.and_then(|v| v.trim().parse::<f64>().ok()))
+      .collect(),
+  }
+}
+
+/// Reads a chart part, of the kind Office has always written or of the newer one. A part that
+/// is XML but holds no chart gives a chart with no series.
 pub fn read_chart(bytes: &[u8]) -> Result<Chart, PackageError> {
   let doc = parse_xml(bytes)?;
-  let chart = child(doc.root_element(), "chart");
+  let space = doc.root_element();
+  let chart = child(space, "chart");
   let title = chart
     .and_then(|chart| child(chart, "title"))
     .and_then(written);
-  let series = chart
-    .and_then(|chart| child(chart, "plotArea"))
+  let legend = chart.and_then(|chart| child(chart, "legend")).is_some();
+  let plot = chart.and_then(|chart| child(chart, "plotArea"));
+  let mut series: Vec<ChartSeries> = plot
     .into_iter()
     .flat_map(|plot| plot.children())
     .filter_map(|group| Some((group, kind_of(group.tag_name().name())?)))
@@ -156,7 +218,20 @@ pub fn read_chart(bytes: &[u8]) -> Result<Chart, PackageError> {
         .map(move |node| series(node, kind))
     })
     .collect();
-  Ok(Chart { title, series })
+  // A newer chart keeps its series in one region of the plot, whatever their kind.
+  series.extend(
+    plot
+      .and_then(|plot| child(plot, "plotAreaRegion"))
+      .into_iter()
+      .flat_map(|region| region.children())
+      .filter(|n| named(*n, "series"))
+      .map(|node| newer_series(node, space)),
+  );
+  Ok(Chart {
+    title,
+    legend,
+    series,
+  })
 }
 
 #[cfg(test)]

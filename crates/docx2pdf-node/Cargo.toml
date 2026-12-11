@@ -1,0 +1,20 @@
+[package]
+description            = "convenient rust-powered docx to pdf conversion for node"
+edition.workspace      = true
+keywords               = ["docx", "pdf", "conversion", "word document"]
+license                = { workspace = true }
+name                   = "docx2pdf-node"
+publish                = false
+repository.workspace   = true
+rust-version.workspace = true
+version                = "0.1.0"
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+docx2pdf.workspace    = true
+napi.workspace        = true
+napi-derive.workspace = true
+
+[build-dependencies]
+napi-build.workspace = true

@@ -78,8 +78,10 @@ impl Writer<'_> {
           Place::Cell => "<br>",
         }),
         Inline::Tab => out.push(' '),
+        // A chart's data is in `Document::charts`; the text of the document does not hold it.
         Inline::Text(_)
         | Inline::CommentRef(_)
+        | Inline::Chart(_)
         | Inline::Break(BreakKind::Page | BreakKind::Column) => {}
       }
     }

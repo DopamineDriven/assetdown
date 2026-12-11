@@ -326,6 +326,7 @@ fn everything() -> Presentation {
     info: info(frame(10.0, 100.0, 300.0, 200.0), 1),
     chart: lib::Chart {
       title: Some("Sales".to_owned()),
+      legend: false,
       series: vec![lib::ChartSeries {
         kind: lib::ChartKind::Line,
         name: Some("Actual".to_owned()),

@@ -53,6 +53,63 @@ pub(crate) struct Media {
   /// The part path of an embedded picture or the address of a linked one, and which it is.
   pub targets: Vec<(String, bool)>,
   index: HashMap<String, u32>,
+  /// Every place a chart is used, in the order the readers met them.
+  pub charts: Vec<ChartSeen>,
+  /// What the readers of the document's parts passed over between them.
+  pub unread: Unread,
+}
+
+/// A chart as the reader meets it: where its part is, and where it stands. The part is read
+/// afterwards, when the package is at hand.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChartSeen {
+  pub target: String,
+  pub width: Option<f64>,
+  pub height: Option<f64>,
+  pub page: u32,
+}
+
+/// Content the reader passes over, which Word prints all the same. Each kind is counted, so
+/// that a caller is told what the text it was given does not hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Unread {
+  /// `w:altChunk`: a file of another format (HTML, RTF, another document) to be brought in.
+  imports: u32,
+  /// `w:subDoc`: a document kept in a file of its own.
+  subdocuments: u32,
+  charts: u32,
+  /// SmartArt.
+  diagrams: u32,
+  /// The names of fields that show something worked out from their instruction, with no
+  /// result kept in the file: one entry for each field met.
+  fields: Vec<String>,
+}
+
+impl Unread {
+  /// One line for each kind of content passed over, in words.
+  pub(crate) fn warnings(&self) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut count = |what: &str, met: u32| {
+      if met > 0 {
+        out.push(format!("{what} left out: {met}"));
+      }
+    };
+    count("content brought in from other files was", self.imports);
+    count("subdocuments were", self.subdocuments);
+    count("charts were", self.charts);
+    count("diagrams were", self.diagrams);
+    if !self.fields.is_empty() {
+      let mut names = self.fields.clone();
+      names.sort();
+      names.dedup();
+      out.push(format!(
+        "fields whose result the file does not store were left out: {} ({})",
+        self.fields.len(),
+        names.join(", ")
+      ));
+    }
+    out
+  }
 }
 
 impl Media {
@@ -85,6 +142,23 @@ struct OpenField {
   result_from: Option<usize>,
   /// The page the field starts on.
   page: u32,
+}
+
+/// How a picture is shown where it is used.
+#[derive(Debug, Clone, Copy)]
+struct Shown<'a> {
+  cropped: bool,
+  /// The relationship that names the SVG the picture is drawn from.
+  vector: Option<&'a str>,
+}
+
+/// Whether an element's namespace ends with `suffix`: the transitional and the strict forms of
+/// the format name the same thing differently up to there.
+fn in_namespace(node: Node<'_, '_>, suffix: &str) -> bool {
+  node
+    .tag_name()
+    .namespace()
+    .is_some_and(|namespace| namespace.ends_with(suffix))
 }
 
 /// The size and description a drawing gives the pictures inside it.
@@ -190,6 +264,22 @@ fn elements<'a>(parent: Node<'a, 'a>) -> impl Iterator<Item = Node<'a, 'a>> {
   parent.children().filter(|n| n.is_element())
 }
 
+/// Whether any of the `sides` of `node` cuts into the picture: present and not zero. A drawing
+/// writes a side in thousandths of a percent (`12000`), a legacy picture as a fraction of 65536
+/// (`6554f`) or a plain fraction (`.25`).
+fn crops(node: Node<'_, '_>, sides: &[&str]) -> bool {
+  sides.iter().any(|side| {
+    plain_attr(node, side).is_some_and(|value| {
+      let digits = value.trim().trim_end_matches('f');
+      !digits.is_empty()
+        && digits
+          .parse::<f64>()
+          .ok()
+          .is_none_or(|amount| amount != 0.0)
+    })
+  })
+}
+
 /// The text of a stretch of inlines, links included.
 pub(crate) fn inline_text(inlines: &[Inline], out: &mut String) {
   for inline in inlines {
@@ -198,7 +288,7 @@ pub(crate) fn inline_text(inlines: &[Inline], out: &mut String) {
       Inline::Link(link) => inline_text(&link.inlines, out),
       Inline::Tab => out.push('\t'),
       Inline::Break(_) => out.push('\n'),
-      Inline::Image(_) | Inline::NoteRef(_) | Inline::CommentRef(_) => {}
+      Inline::Image(_) | Inline::NoteRef(_) | Inline::CommentRef(_) | Inline::Chart(_) => {}
     }
   }
 }
@@ -212,6 +302,67 @@ fn formatted_alike(a: &TextRun, b: &TextRun) -> bool {
     && a.vertical == b.vertical
     && a.size == b.size
     && a.font == b.font
+    && a.hidden == b.hidden
+    && a.recomputed == b.recomputed
+}
+
+/// Whether a field is one whose result Word works out again whenever it prints, so that the
+/// result stored in the file may not be the one on the page.
+fn is_recomputed(name: &str) -> bool {
+  [
+    "PAGE",
+    "NUMPAGES",
+    "SECTIONPAGES",
+    "PAGEREF",
+    "DATE",
+    "TIME",
+    "PRINTDATE",
+  ]
+  .iter()
+  .any(|field| name.eq_ignore_ascii_case(field))
+}
+
+/// Whether a field is one Word shows by working its instruction out, keeping no result in the
+/// file: an equation written as a field, or a number in a list.
+fn has_no_stored_result(name: &str) -> bool {
+  ["EQ", "LISTNUM", "AUTONUM", "AUTONUMLGL", "AUTONUMOUT"]
+    .iter()
+    .any(|field| name.eq_ignore_ascii_case(field))
+}
+
+/// Whether everything under `root` is at most `limit` levels below it. Each element is asked
+/// how far up `root` is, and no further than the limit, so a chain of any depth costs no more
+/// than a shallow one.
+fn nested_within(root: Node<'_, '_>, limit: u32) -> bool {
+  root.descendants().filter(Node::is_element).all(|node| {
+    let mut at = node;
+    for _ in 0..=limit {
+      if at == root {
+        return true;
+      }
+      match at.parent() {
+        Some(parent) => at = parent,
+        None => return false,
+      }
+    }
+    false
+  })
+}
+
+/// Marks every run of text under `inlines` as a stored result that printing replaces.
+fn mark_recomputed(inlines: &mut [Inline]) {
+  for inline in inlines {
+    match inline {
+      Inline::Text(run) => run.recomputed = true,
+      Inline::Link(link) => mark_recomputed(&mut link.inlines),
+      Inline::Image(_)
+      | Inline::NoteRef(_)
+      | Inline::CommentRef(_)
+      | Inline::Chart(_)
+      | Inline::Break(_)
+      | Inline::Tab => {}
+    }
+  }
 }
 
 /// Puts a field's result back where it was read, joined to the text before it when the two are
@@ -589,6 +740,8 @@ impl<'a> Reader<'a> {
           self.record_control(node, value);
         }
         Some("customXml" | "smartTag") => self.blocks(node, out, depth)?,
+        // A file of another format to be brought in here. It is not read.
+        Some("altChunk") => self.media.unread.imports += 1,
         // The last section's properties close the body.
         Some("sectPr") if self.paged => self.end_section(node),
         _ => {}
@@ -850,6 +1003,8 @@ impl<'a> Reader<'a> {
       }
       match wml(node) {
         Some("r") => self.run(node, out, paragraph, boxes, depth)?,
+        // A document kept in a file of its own. It is not read.
+        Some("subDoc") => self.media.unread.subdocuments += 1,
         Some("hyperlink") => {
           let uri = rel_attr(node, "id")
             .and_then(|id| self.rels.get(id))
@@ -902,6 +1057,12 @@ impl<'a> Reader<'a> {
           }
         }
         None if matches!(local(node), Some("oMath" | "oMathPara")) => {
+          // An equation is not walked level by level here, but whatever lays it out will be.
+          if !nested_within(node, MAX_DEPTH) {
+            return Err(DocumentError::LimitExceeded(format!(
+              "content is nested more than {MAX_DEPTH} levels deep"
+            )));
+          }
           // An equation, as the characters it is written with.
           let text: String = node
             .descendants()
@@ -919,7 +1080,7 @@ impl<'a> Reader<'a> {
 
   /// A run's formatting: its own, then its character style's, then the paragraph style's, then
   /// the document's defaults. Bold, italic and strike are toggles between styles: set by two
-  /// of them, they cancel. What the run sets itself always wins.
+  /// of them, they cancel, and so is hidden text. What the run sets itself always wins.
   fn format(&self, direct: &RunProps, paragraph: &RunProps) -> TextRun {
     let styles = self.shared.styles;
     let character = direct
@@ -949,6 +1110,7 @@ impl<'a> Reader<'a> {
       bold: toggle(|p| p.bold),
       italic: toggle(|p| p.italic),
       strike: toggle(|p| p.strike),
+      hidden: toggle(|p| p.vanish),
       underline: nearest(|p| p.underline),
       vertical: direct
         .vertical
@@ -967,6 +1129,7 @@ impl<'a> Reader<'a> {
         .or(character.font)
         .or_else(|| paragraph.font.clone())
         .or_else(|| defaults.font.clone()),
+      recomputed: false,
     }
   }
 
@@ -1198,9 +1361,42 @@ impl<'a> Reader<'a> {
         Some("blip") => {
           let embedded = rel_attr(item, "embed").map(|id| (id, false));
           if let Some((id, _)) = embedded.or(rel_attr(item, "link").map(|id| (id, true))) {
-            self.image(id, frame.clone(), out);
+            // The part of the picture that is shown stands beside it, in the same fill.
+            let cropped = elements(node)
+              .filter(|n| local(*n) == Some("srcRect"))
+              .any(|rectangle| crops(rectangle, &["l", "t", "r", "b"]));
+            // The SVG the picture is drawn from hangs off it, among its extensions.
+            let vector = item
+              .descendants()
+              .filter(|n| local(*n) == Some("svgBlip"))
+              .find_map(|svg| rel_attr(svg, "embed"));
+            self.image(id, frame.clone(), Shown { cropped, vector }, out);
           }
         }
+        // A chart, of the kind Office has always written or the newer one: its data is in a
+        // part of its own, which is read once the walk is over.
+        Some("chart") if in_namespace(item, "/chart") || in_namespace(item, "/chartex") => {
+          let part = rel_attr(item, "id")
+            .and_then(|id| self.rels.get(id))
+            .filter(|relationship| !relationship.external);
+          match part {
+            Some(part) => {
+              let at = u32::try_from(self.media.charts.len()).unwrap_or(u32::MAX);
+              self.pin_page();
+              self.media.charts.push(ChartSeen {
+                target: part.target.clone(),
+                width: frame.width,
+                height: frame.height,
+                page: self.page,
+              });
+              out.push(Inline::Chart(at));
+            }
+            // A chart whose part the document does not name cannot be read.
+            None => self.media.unread.charts += 1,
+          }
+        }
+        // A diagram: its shapes and its text are in parts of their own, not read.
+        Some("relIds") if in_namespace(item, "/diagram") => self.media.unread.diagrams += 1,
         // A legacy picture: its shape carries the size, in a style.
         Some("shape") => {
           let (width, height) = vml_size(plain_attr(item, "style").unwrap_or(""));
@@ -1215,7 +1411,12 @@ impl<'a> Reader<'a> {
         }
         Some("imagedata") => {
           if let Some(id) = rel_attr(item, "id") {
-            self.image(id, frame.clone(), out);
+            let cropped = crops(item, &["cropleft", "croptop", "cropright", "cropbottom"]);
+            let shown = Shown {
+              cropped,
+              vector: None,
+            };
+            self.image(id, frame.clone(), shown, out);
           }
         }
         _ => self.graphic(item, frame, out, boxes, depth)?,
@@ -1224,19 +1425,26 @@ impl<'a> Reader<'a> {
     Ok(())
   }
 
-  fn image(&mut self, relationship: &str, frame: Frame, out: &mut Vec<Inline>) {
+  fn image(&mut self, relationship: &str, frame: Frame, shown: Shown<'_>, out: &mut Vec<Inline>) {
     let Some(relationship) = self.rels.get(relationship) else {
       return;
     };
     let image = self
       .media
       .intern(&relationship.target, relationship.external);
+    // The raster copy first, so that it comes before its SVG among the document's pictures.
+    let vector = shown
+      .vector
+      .and_then(|id| self.rels.get(id))
+      .map(|svg| self.media.intern(&svg.target, svg.external));
     self.pin_page();
     out.push(Inline::Image(ImageRef {
       image,
       display_width: frame.width,
       display_height: frame.height,
       alt_text: frame.alt_text,
+      cropped: shown.cropped,
+      vector,
       page: self.page,
     }));
   }
@@ -1245,10 +1453,31 @@ impl<'a> Reader<'a> {
 
   /// A field has ended: its result goes back into the paragraph, wrapped in a link when the
   /// field is one, and a form or merge field is recorded with its value.
-  fn finish_field(&mut self, field: OpenField, result: Vec<Inline>, out: &mut Vec<Inline>) {
+  fn finish_field(&mut self, field: OpenField, mut result: Vec<Inline>, out: &mut Vec<Inline>) {
     // A field inside another field's instruction feeds that instruction; it shows nothing.
     let shown = !self.in_instruction();
     let (name, arguments) = next_token(&field.instruction).unwrap_or(("", ""));
+    if is_recomputed(name) {
+      mark_recomputed(&mut result);
+    }
+    if shown && has_no_stored_result(name) {
+      self.media.unread.fields.push(name.to_ascii_uppercase());
+    }
+    // A drop-down has no result of its own: what it shows is the entry its data names.
+    if shown
+      && result.is_empty()
+      && let Some(FormData {
+        kind: FieldKind::FormDropDown,
+        value: Some(entry),
+        ..
+      }) = &field.form
+      && !entry.is_empty()
+    {
+      result.push(Inline::Text(TextRun {
+        text: entry.clone(),
+        ..TextRun::default()
+      }));
+    }
     match name.to_ascii_uppercase().as_str() {
       "HYPERLINK" if shown => {
         let (uri, dest) = hyperlink_target(arguments);

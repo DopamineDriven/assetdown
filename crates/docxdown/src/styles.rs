@@ -15,6 +15,8 @@ pub(crate) struct RunProps {
   pub italic: Option<bool>,
   pub underline: Option<bool>,
   pub strike: Option<bool>,
+  /// Hidden text, which Word keeps and does not print.
+  pub vanish: Option<bool>,
   pub vertical: Option<VerticalAlign>,
   /// In points.
   pub size: Option<f64>,
@@ -33,6 +35,7 @@ impl RunProps {
       italic: on_off(child(rpr, "i")),
       underline: child(rpr, "u").map(|u| val(u) != Some("none")),
       strike: on_off(child(rpr, "strike")).or(on_off(child(rpr, "dstrike"))),
+      vanish: on_off(child(rpr, "vanish")),
       vertical: child(rpr, "vertAlign").and_then(|v| match val(v) {
         Some("superscript") => Some(VerticalAlign::Superscript),
         Some("subscript") => Some(VerticalAlign::Subscript),
@@ -59,6 +62,7 @@ impl RunProps {
       italic: self.italic.or(under.italic),
       underline: self.underline.or(under.underline),
       strike: self.strike.or(under.strike),
+      vanish: self.vanish.or(under.vanish),
       vertical: self.vertical.or(under.vertical),
       size: self.size.or(under.size),
       font: self.font.or_else(|| under.font.clone()),

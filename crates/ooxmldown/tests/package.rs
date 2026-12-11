@@ -3,7 +3,8 @@
 use std::io::{Cursor, Write};
 
 use ooxmldown::{
-  DocProps, Limits, Package, PackageError, PackageKind, Relationship, parse_xml, rels_path,
+  DocProps, Limits, Package, PackageError, PackageKind, Relationship, XML_NODES_LIMIT, parse_xml,
+  parse_xml_within, rels_path,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -387,6 +388,84 @@ fn xml_is_parsed_without_dtds_and_only_as_utf8() {
     parse_xml(b"<a><b></a>"),
     Err(PackageError::Malformed(_))
   ));
+}
+
+#[test]
+fn a_part_past_the_node_cap_is_a_limit_that_names_the_cap() {
+  assert_eq!(
+    parse_xml_within(b"<a><b/><b/><b/></a>", 2).unwrap_err(),
+    PackageError::LimitExceeded("a part holds more than 2 XML nodes".into())
+  );
+  assert!(parse_xml_within(b"<a><b/></a>", XML_NODES_LIMIT).is_ok());
+}
+
+#[test]
+fn the_default_bounds_are_the_documented_ones() {
+  let limits = Limits::default();
+  assert_eq!(
+    (
+      limits.input_bytes,
+      limits.entries,
+      limits.part_bytes,
+      limits.total_bytes,
+      limits.xml_nodes
+    ),
+    (64 << 20, 10_000, 64 << 20, 256 << 20, 5_000_000)
+  );
+}
+
+#[test]
+fn a_package_says_which_bounds_it_was_opened_with() {
+  let limits = Limits {
+    xml_nodes: 12,
+    ..Limits::default()
+  };
+  let package = Package::open_with_limits(minimal_workbook(), limits).unwrap();
+  assert_eq!(package.limits(), limits);
+}
+
+#[test]
+fn every_part_can_be_held_to_the_caps_whether_anything_names_it_or_not() {
+  let megabyte_of_spaces = " ".repeat(1 << 20);
+  let parts = [
+    ("a.xml", "<a/>"),
+    ("word/orphan.xml", megabyte_of_spaces.as_str()),
+  ];
+  let mut package = Package::open(zip_of(&parts)).unwrap();
+  assert_eq!(
+    package.read_every_part().unwrap(),
+    ["a.xml", "word/orphan.xml"]
+  );
+  // Nothing names the second part, and it is held to the cap on one part all the same.
+  let cap = 64 << 10;
+  let mut tight = Package::open_with_limits(
+    zip_of(&parts),
+    Limits {
+      part_bytes: cap,
+      ..Limits::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(
+    tight.read_every_part().unwrap_err(),
+    PackageError::LimitExceeded(format!("part word/orphan.xml inflates past {cap} bytes"))
+  );
+  // And to the cap on all of them together.
+  let mut tight = Package::open_with_limits(
+    zip_of(&parts),
+    Limits {
+      total_bytes: 1 << 20,
+      ..Limits::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(
+    tight.read_every_part().unwrap_err(),
+    PackageError::LimitExceeded(format!(
+      "the package's parts inflate past {} bytes in total",
+      1 << 20
+    ))
+  );
 }
 
 #[test]

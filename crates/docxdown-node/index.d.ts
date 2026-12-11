@@ -95,6 +95,13 @@ export declare class DocxDown {
   /** `notes` on a worker thread. */
   notesAsync(): Promise<Array<DocxNote>>
   /**
+   * The charts, as data, in the order a `chart` inline counts them: each one's title,
+   * whether it shows a legend, and its series with the values the application last showed.
+   */
+  charts(): Array<DocxChart>
+  /** `charts` on a worker thread. */
+  chartsAsync(): Promise<Array<DocxChart>>
+  /**
    * The document as pages of positioned words: one page for each the reader counted, with the
    * header and footer its section gives it. A docx records no positions, so these are
    * estimates; see `DocxPage`.
@@ -164,6 +171,28 @@ export type Block =
 export type BreakKind = 'line' | 'page' | 'column'
 
 /**
+ * What sort of chart a series is drawn as. The 3-D forms are the same kinds, and the newer
+ * kinds (a waterfall, a funnel, a treemap) are `other`.
+ */
+export type ChartKind = 'area' | 'bar' | 'bubble' | 'doughnut' | 'line' | 'pie' | 'radar' | 'scatter' | 'stock' | 'surface' | 'other'
+
+/**
+ * One series of a chart, as the values the application last showed. A chart that mixes kinds
+ * (bars with a line over them) has series of each.
+ */
+export interface ChartSeries {
+  kind: ChartKind
+  name?: string
+  /**
+   * The label of each point: a category, or the x value of a scatter or bubble point as
+   * written.
+   */
+  categories: Array<string>
+  /** The value of each point; `null` where the file holds none. */
+  values: Array<number | undefined | null>
+}
+
+/**
  * Which tier named the currency: evidence on the page (an ISO code or an unambiguous glyph),
  * content priors such as the vendor's country, the caller's option, or nothing.
  */
@@ -213,6 +242,35 @@ export declare function docxBlocks(buffer: Buffer): Array<Block>
 /** `docxBlocks` on a worker thread: the buffer is copied, then parsed and read there. */
 export declare function docxBlocksAsync(buffer: Buffer): Promise<Array<Block>>
 
+/**
+ * A chart in a document, as data: the values the application last showed. Nothing is drawn,
+ * and the workbook kept behind the chart is not opened.
+ */
+export interface DocxChart {
+  /** The chart's place among the document's charts, from 0: what a `chart` inline names. */
+  index: number
+  /** The page the chart is placed on, by the reader's page count. */
+  page: number
+  /** The part's path in the package: `word/charts/chart1.xml`. */
+  name: string
+  /** The size it is shown at, in points. */
+  displayWidth?: number
+  displayHeight?: number
+  title?: string
+  /** The chart shows a legend, which names each series, or each slice of a pie. */
+  legend: boolean
+  series: Array<ChartSeries>
+}
+
+/**
+ * The charts of a document buffer, as data: each one's title, whether it shows a legend, and
+ * its series with the values the application last showed.
+ */
+export declare function docxCharts(buffer: Buffer): Array<DocxChart>
+
+/** `docxCharts` on a worker thread: the buffer is copied, then parsed and read there. */
+export declare function docxChartsAsync(buffer: Buffer): Promise<Array<DocxChart>>
+
 /** Everything read from a document buffer, in one object. */
 export declare function docxDocument(buffer: Buffer): DocxDocument
 
@@ -232,6 +290,7 @@ export interface DocxDocument {
   annotations: Array<DocxAnnotation>
   formFields: Array<DocxFormField>
   notes: Array<DocxNote>
+  charts: Array<DocxChart>
   headers: Array<DocxPart>
   footers: Array<DocxPart>
 }
@@ -280,9 +339,16 @@ export interface DocxImage {
    * not recognized.
    */
   mime?: string
-  /** Pixels, read from the picture's own header; absent for vector formats. */
+  /**
+   * The size the picture's own header states. Pixels for a raster format, and for a metafile
+   * that wraps one bitmap. For any other vector picture, the extent it declares, in its own
+   * units: an SVG's user units, an EMF's device units, the units of a WMF's placeable header.
+   * Absent when the header states none.
+   */
   width?: number
   height?: number
+  /** What the picture holds when it is an EMF or a WMF; absent for every other format. */
+  metafile?: MetafileKind
   /**
    * The bytes as the document stores them, not re-encoded. Empty for a linked picture, which
    * lives outside the file.
@@ -294,6 +360,13 @@ export interface DocxImage {
   displayWidth?: number
   displayHeight?: number
   altText?: string
+  /** Only part of the picture is shown here: the document crops it. */
+  cropped: boolean
+  /**
+   * The SVG the picture is drawn from, when the file keeps one beside the raster copy that
+   * `data` is, as Word stores an icon.
+   */
+  vector?: DocxVector
 }
 
 /** The pictures of a document buffer, one entry for each place a picture is used. */
@@ -313,6 +386,23 @@ export declare function docxLayout(buffer: Buffer): Array<DocxPage>
 
 /** `docxLayout` on a worker thread: the buffer is copied, then parsed and read there. */
 export declare function docxLayoutAsync(buffer: Buffer): Promise<Array<DocxPage>>
+
+/**
+ * How much of a package is read before the reader refuses it with `limit exceeded: …`. Each
+ * bound left out keeps its default; a caller that trusts its documents can raise any of them.
+ */
+export interface DocxLimits {
+  /** The file as handed in, in bytes (default 64 MiB). */
+  inputBytes?: number
+  /** Entries in the package (default 10,000). */
+  entries?: number
+  /** One part once inflated, in bytes (default 64 MiB). */
+  partBytes?: number
+  /** Every part read, inflated, in bytes; a part read twice counts twice (default 256 MiB). */
+  totalBytes?: number
+  /** XML nodes in one part (default 5,000,000). */
+  xmlNodes?: number
+}
 
 /**
  * Words sharing a baseline band, left to right. `firstWord` / `wordCount` address a contiguous
@@ -442,6 +532,8 @@ export declare function docxNotesAsync(buffer: Buffer): Promise<Array<DocxNote>>
 export interface DocxOptions {
   /** Which side of the tracked changes to read (default `final`). */
   view?: TrackedView
+  /** The reader's bounds, for raising or lowering any of them. */
+  limits?: DocxLimits
 }
 
 /**
@@ -476,6 +568,12 @@ export interface DocxPart {
   /** Its text, one line per paragraph. */
   text: string
   blocks: Array<Block>
+  /**
+   * A section prints it. A package can hold a header or a footer that no page shows: one for
+   * the first page of a section with no title page, one for even pages in a document that
+   * does not tell odd and even pages apart.
+   */
+  inUse: boolean
 }
 
 /** A stretch of the document with one page setup. Lengths are in points. */
@@ -554,6 +652,15 @@ export declare function docxTextPerPage(buffer: Buffer): Array<PageText>
 /** `docxTextPerPage` on a worker thread: the buffer is copied, then parsed and read there. */
 export declare function docxTextPerPageAsync(buffer: Buffer): Promise<Array<PageText>>
 
+/** The SVG a picture is drawn from. */
+export interface DocxVector {
+  /** The part's path in the package: `word/media/image2.svg`. */
+  name: string
+  mime?: string
+  /** The bytes as the document stores them. */
+  data: Buffer
+}
+
 /**
  * One word of a page, with its box in the page frame: points, y up, the page's bottom-left
  * corner at the origin.
@@ -608,7 +715,12 @@ export interface FieldSpan {
 /** One thing inside a paragraph, as a union keyed on `type`. */
 export type Inline =
   | { type: 'text'; text: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; vertical?: VerticalAlign; /** In points. */
-  size?: number; font?: string }
+    size?: number; font?: string; /** Word does not print it: the run, or a style it takes from, is marked hidden. */
+    hidden?: boolean; /**
+     * The text is the stored result of a field Word works out again whenever it prints: a
+     * page number, a page count, a date, or a time. What is printed may differ from it.
+     */
+  recomputed?: boolean }
   | { type: 'link'; uri?: string; dest?: string; /** The text the link covers. */
   text: string; inlines: Array<Inline>; page: number }
   | { type: 'image'; image: number; /** The part's path in the package, or the address of a linked picture. */
@@ -616,6 +728,7 @@ export type Inline =
   displayWidth?: number; displayHeight?: number; altText?: string; page: number }
   | { type: 'noteRef'; note: number }
   | { type: 'commentRef'; comment: number }
+  | { type: 'chart'; chart: number }
   | { type: 'break'; kind: BreakKind }
   | { type: 'tab' }
 
@@ -742,6 +855,9 @@ export interface Margins {
   bottom: number
   left: number
 }
+
+/** What a metafile holds. */
+export type MetafileKind = 'bitmap' | 'drawing' | 'mixed'
 
 /**
  * Money as a JS number plus the exact printed text; `text` is authoritative

@@ -20,9 +20,9 @@ use napi_derive::napi;
 use crate::invoice::{InvoiceOptions, InvoiceResult};
 use crate::layout::{DocxPage, pages_of};
 use crate::types::{
-  Block, DocxAnnotation, DocxDocument, DocxFormField, DocxImage, DocxMeta, DocxNote, DocxOptions,
-  DocxTable, PageText, annotations_of, blocks_of, document_of, form_fields_of, images_of,
-  metadata_of, notes_of, options_of, tables_of, text_per_page_of,
+  Block, DocxAnnotation, DocxChart, DocxDocument, DocxFormField, DocxImage, DocxMeta, DocxNote,
+  DocxOptions, DocxTable, PageText, annotations_of, blocks_of, charts_of, document_of,
+  form_fields_of, images_of, metadata_of, notes_of, options_of, tables_of, text_per_page_of,
 };
 
 // A parsed document is handed to worker threads behind an `Arc`.
@@ -41,10 +41,11 @@ fn open(bytes: Vec<u8>, options: Options) -> Result<Document> {
   Document::open_with(bytes, options).map_err(js_error)
 }
 
-/// Parses a document on a worker thread, for `DocxDown.openAsync`.
+/// Parses a document on a worker thread, for `DocxDown.openAsync`. The options are checked
+/// there too, so that a bad one rejects the promise and does not throw.
 pub struct OpenDocumentTask {
   bytes: Vec<u8>,
-  options: Options,
+  options: Option<DocxOptions>,
 }
 
 #[napi]
@@ -53,7 +54,8 @@ impl Task for OpenDocumentTask {
   type JsValue = DocxDown;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    open(std::mem::take(&mut self.bytes), self.options)
+    let options = options_of(self.options.take())?;
+    open(std::mem::take(&mut self.bytes), options)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -139,6 +141,7 @@ tasks!(
   form_fields_of
 );
 tasks!(SharedNotesTask, NotesTask, Vec<DocxNote>, notes_of);
+tasks!(SharedChartsTask, ChartsTask, Vec<DocxChart>, charts_of);
 tasks!(SharedLayoutTask, LayoutTask, Vec<DocxPage>, pages_of);
 tasks!(SharedDocumentTask, DocumentTask, DocxDocument, document_of);
 
@@ -294,6 +297,22 @@ pub fn docx_notes_async(buffer: Buffer) -> AsyncTask<NotesTask> {
   })
 }
 
+/// The charts of a document buffer, as data: each one's title, whether it shows a legend, and
+/// its series with the values the application last showed.
+#[napi]
+pub fn docx_charts(buffer: Buffer) -> Result<Vec<DocxChart>> {
+  let document = open(buffer.to_vec(), Options::default())?;
+  Ok(charts_of(&document))
+}
+
+/// `docxCharts` on a worker thread: the buffer is copied, then parsed and read there.
+#[napi]
+pub fn docx_charts_async(buffer: Buffer) -> AsyncTask<ChartsTask> {
+  AsyncTask::new(ChartsTask {
+    bytes: buffer.to_vec(),
+  })
+}
+
 /// A document buffer laid out as pages of positioned words, by estimate.
 #[napi]
 pub fn docx_layout(buffer: Buffer) -> Result<Vec<DocxPage>> {
@@ -397,7 +416,7 @@ impl DocxDown {
   #[napi(constructor)]
   pub fn new(buffer: Buffer, opts: Option<DocxOptions>) -> Result<Self> {
     Ok(DocxDown {
-      inner: Arc::new(open(buffer.to_vec(), options_of(opts))?),
+      inner: Arc::new(open(buffer.to_vec(), options_of(opts)?)?),
     })
   }
 
@@ -407,7 +426,7 @@ impl DocxDown {
   pub fn open_async(buffer: Buffer, opts: Option<DocxOptions>) -> AsyncTask<OpenDocumentTask> {
     AsyncTask::new(OpenDocumentTask {
       bytes: buffer.to_vec(),
-      options: options_of(opts),
+      options: opts,
     })
   }
 
@@ -557,6 +576,21 @@ impl DocxDown {
   #[napi]
   pub fn notes_async(&self) -> AsyncTask<SharedNotesTask> {
     AsyncTask::new(SharedNotesTask {
+      inner: Arc::clone(&self.inner),
+    })
+  }
+
+  /// The charts, as data, in the order a `chart` inline counts them: each one's title,
+  /// whether it shows a legend, and its series with the values the application last showed.
+  #[napi]
+  pub fn charts(&self) -> Vec<DocxChart> {
+    charts_of(&self.inner)
+  }
+
+  /// `charts` on a worker thread.
+  #[napi]
+  pub fn charts_async(&self) -> AsyncTask<SharedChartsTask> {
+    AsyncTask::new(SharedChartsTask {
       inner: Arc::clone(&self.inner),
     })
   }

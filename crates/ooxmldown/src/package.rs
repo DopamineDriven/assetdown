@@ -23,6 +23,8 @@ pub struct Limits {
   pub part_bytes: usize,
   /// Every part read through one [`Package`], inflated; a part read twice counts twice.
   pub total_bytes: usize,
+  /// XML nodes one part may hold, for [`parse_xml_within`].
+  pub xml_nodes: u32,
 }
 
 impl Default for Limits {
@@ -32,11 +34,13 @@ impl Default for Limits {
       entries: 10_000,
       part_bytes: 64 << 20,
       total_bytes: 256 << 20,
+      xml_nodes: XML_NODES_LIMIT,
     }
   }
 }
 
-/// XML nodes a single part may hold; roxmltree's default is effectively unbounded.
+/// XML nodes a single part may hold unless [`Limits::xml_nodes`] says otherwise; roxmltree's
+/// default is effectively unbounded.
 pub const XML_NODES_LIMIT: u32 = 5_000_000;
 
 /// What the main part of a package says it is.
@@ -113,19 +117,30 @@ const POWERPOINT_MACRO_PREFIX: &str = "application/vnd.ms-powerpoint.";
 const MACRO_MAIN_SUFFIX: &str = ".macroEnabled.main+xml";
 const SML_STRICT: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 
-/// Parse one part's XML under the node limit, with DTDs and external entities off (roxmltree's
-/// default).
+/// Parse one part's XML under the default node limit, with DTDs and external entities off
+/// (roxmltree's default).
 pub fn parse_xml(bytes: &[u8]) -> Result<Document<'_>, PackageError> {
+  parse_xml_within(bytes, XML_NODES_LIMIT)
+}
+
+/// Parse one part's XML under a node limit of the caller's, with DTDs and external entities off.
+/// A part with more nodes than that is a limit error and not a malformed one.
+pub fn parse_xml_within(bytes: &[u8], xml_nodes: u32) -> Result<Document<'_>, PackageError> {
   let text = std::str::from_utf8(bytes)
     .map_err(|e| PackageError::Malformed(format!("part is not UTF-8: {e}")))?;
   Document::parse_with_options(
     text,
     ParsingOptions {
-      nodes_limit: XML_NODES_LIMIT,
+      nodes_limit: xml_nodes,
       ..ParsingOptions::default()
     },
   )
-  .map_err(|e| PackageError::Malformed(format!("part is not well-formed XML: {e}")))
+  .map_err(|e| match e {
+    roxmltree::Error::NodesLimitReached => {
+      PackageError::LimitExceeded(format!("a part holds more than {xml_nodes} XML nodes"))
+    }
+    other => PackageError::Malformed(format!("part is not well-formed XML: {other}")),
+  })
 }
 
 /// The relationships part that describes `part`: `xl/workbook.xml` → `xl/_rels/workbook.xml.rels`.
@@ -186,6 +201,37 @@ impl fmt::Debug for Package {
   }
 }
 
+/// Inflates one entry under the per-part cap, and counts it against the total.
+fn inflate(
+  mut file: impl Read,
+  path: &str,
+  limits: Limits,
+  read_total: &mut usize,
+) -> Result<Vec<u8>, PackageError> {
+  let limit = limits.part_bytes;
+  // One byte past the cap is enough to know the part exceeds it.
+  let read_cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+  let mut bytes = Vec::new();
+  file
+    .by_ref()
+    .take(read_cap)
+    .read_to_end(&mut bytes)
+    .map_err(|e| PackageError::Malformed(format!("part {path} could not be read: {e}")))?;
+  if bytes.len() > limit {
+    return Err(PackageError::LimitExceeded(format!(
+      "part {path} inflates past {limit} bytes"
+    )));
+  }
+  *read_total = read_total.saturating_add(bytes.len());
+  if *read_total > limits.total_bytes {
+    return Err(PackageError::LimitExceeded(format!(
+      "the package's parts inflate past {} bytes in total",
+      limits.total_bytes
+    )));
+  }
+  Ok(bytes)
+}
+
 impl Package {
   pub fn open(bytes: Vec<u8>) -> Result<Package, PackageError> {
     Package::open_with_limits(bytes, Limits::default())
@@ -215,34 +261,44 @@ impl Package {
     })
   }
 
+  /// The bounds this package was opened with.
+  pub fn limits(&self) -> Limits {
+    self.limits
+  }
+
   /// One part, inflated, or a limit error once it passes the per-part or total cap.
   pub fn part(&mut self, path: &str) -> Result<Vec<u8>, PackageError> {
-    let limit = self.limits.part_bytes;
-    let total_limit = self.limits.total_bytes;
-    let mut file = self
+    let file = self
       .archive
       .by_name(path)
       .map_err(|_| PackageError::Malformed(format!("part {path} is missing")))?;
-    // One byte past the cap is enough to know the part exceeds it.
-    let read_cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    file
-      .by_ref()
-      .take(read_cap)
-      .read_to_end(&mut bytes)
-      .map_err(|e| PackageError::Malformed(format!("part {path} could not be read: {e}")))?;
-    if bytes.len() > limit {
-      return Err(PackageError::LimitExceeded(format!(
-        "part {path} inflates past {limit} bytes"
-      )));
+    inflate(file, path, self.limits, &mut self.read_total)
+  }
+
+  /// Inflates every part the package holds, whether anything names it or not, and gives their
+  /// names in the order the package lists them. A limit error once one passes the per-part
+  /// cap, or all of them together the total. For a caller about to hand the whole package to
+  /// something that reads it by its own lights: [`Package::part`] bounds only the parts asked
+  /// for.
+  pub fn read_every_part(&mut self) -> Result<Vec<String>, PackageError> {
+    let mut names = Vec::new();
+    for index in 0..self.archive.len() {
+      let file = self
+        .archive
+        .by_index(index)
+        .map_err(|e| PackageError::Malformed(format!("entry {index} could not be read: {e}")))?;
+      if file.is_dir() {
+        continue;
+      }
+      // A name the archive cannot spell out still has a place in it to be known by.
+      let name = file
+        .name()
+        .map(|name| name.into_owned())
+        .unwrap_or_else(|_| format!("entry {index}"));
+      inflate(file, &name, self.limits, &mut self.read_total)?;
+      names.push(name);
     }
-    self.read_total = self.read_total.saturating_add(bytes.len());
-    if self.read_total > total_limit {
-      return Err(PackageError::LimitExceeded(format!(
-        "the package's parts inflate past {total_limit} bytes in total"
-      )));
-    }
-    Ok(bytes)
+    Ok(names)
   }
 
   /// The relationships a `.rels` part declares, targets resolved against the part it describes.

@@ -628,3 +628,308 @@ fn nesting_past_the_limit_is_a_limit_error() {
   );
   assert_eq!(read(&shallow).blocks[0].text(), "deep");
 }
+
+/// Every run of text in a paragraph, links walked through, with one of its flags.
+fn flagged(paragraph: &Paragraph, flag: fn(&TextRun) -> bool) -> Vec<(&str, bool)> {
+  let mut out = Vec::new();
+  crate::walk::each_inline(&paragraph.inlines, &mut |inline| {
+    if let Inline::Text(run) = inline {
+      out.push((run.text.as_str(), flag(run)));
+    }
+  });
+  out
+}
+
+#[test]
+fn hidden_text_is_told_apart_and_not_joined_to_what_shows() {
+  let read = read(
+    r#"<w:p><w:r><w:t>Delivery Note </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>draft</w:t></w:r></w:p>"#,
+  );
+  assert_eq!(
+    flagged(paragraph(&read.blocks[0]), |run| run.hidden),
+    [("Delivery Note ", false), ("draft", true)]
+  );
+  // The text of the document is what the file holds, hidden or not.
+  assert_eq!(read.blocks[0].text(), "Delivery Note draft");
+}
+
+#[test]
+fn a_style_can_hide_text_and_the_run_can_show_it_again() {
+  let styles = r#"<w:style w:type="character" w:styleId="Secret"><w:name w:val="Secret"/><w:rPr><w:vanish/></w:rPr></w:style>"#;
+  let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="Secret"/></w:rPr><w:t>one</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Secret"/><w:vanish w:val="0"/></w:rPr><w:t>two</w:t></w:r></w:p>"#;
+  let read = read_with(
+    body,
+    Setup {
+      styles: Some(styles),
+      ..Setup::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(
+    flagged(paragraph(&read.blocks[0]), |run| run.hidden),
+    [("one", true), ("two", false)]
+  );
+}
+
+#[test]
+fn a_stored_page_number_is_marked_and_a_stored_author_is_not() {
+  let field = |code: &str, result: &str| {
+    format!(
+      r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>{result}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    )
+  };
+  let read = read(&format!(
+    r#"<w:p><w:r><w:t>Sheet </w:t></w:r>{}{}<w:fldSimple w:instr=" numpages "><w:r><w:t>12</w:t></w:r></w:fldSimple></w:p>"#,
+    field("PAGE", "9"),
+    field("AUTHOR", "Supplier")
+  ));
+  assert_eq!(
+    flagged(paragraph(&read.blocks[0]), |run| run.recomputed),
+    [
+      ("Sheet ", false),
+      ("9", true),
+      ("Supplier", false),
+      ("12", true)
+    ]
+  );
+}
+
+#[test]
+fn every_field_word_works_out_again_is_marked_whatever_its_switches() {
+  let field = |code: &str| {
+    format!(
+      r#"<w:p><w:r><w:t>on </w:t></w:r><w:fldSimple w:instr="{code}"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#
+    )
+  };
+  let codes = [
+    "PAGE",
+    "NUMPAGES \\* Arabic",
+    "SECTIONPAGES",
+    "PAGEREF _Toc1 \\h",
+    "DATE \\@ &quot;yyyy&quot;",
+    "TIME",
+    "PRINTDATE",
+    "CREATEDATE",
+    "SEQ Figure",
+    "PAGES",
+  ];
+  let body: String = codes.iter().map(|code| field(code)).collect();
+  let read = read(&body);
+  let marked: Vec<bool> = read
+    .blocks
+    .iter()
+    .map(|block| {
+      flagged(paragraph(block), |run| run.recomputed)
+        .iter()
+        .any(|(_, recomputed)| *recomputed)
+    })
+    .collect();
+  assert_eq!(
+    marked,
+    [
+      true, true, true, true, true, true, true, false, false, false
+    ]
+  );
+}
+
+#[test]
+fn a_page_number_inside_a_link_is_marked_too() {
+  // An entry of a table of contents: a link around the title and the page it is on.
+  let read = read(
+    r#"<w:p><w:hyperlink w:anchor="_Toc1"><w:r><w:t>Terms </w:t></w:r><w:fldSimple w:instr=" PAGEREF _Toc1 \h "><w:r><w:t>4</w:t></w:r></w:fldSimple></w:hyperlink></w:p>"#,
+  );
+  assert_eq!(
+    flagged(paragraph(&read.blocks[0]), |run| run.recomputed),
+    [("Terms ", false), ("4", true)]
+  );
+}
+
+/// Whether each picture of a one-paragraph body is cropped, in order.
+fn crops(body: &str) -> Vec<bool> {
+  let read = read_with(
+    body,
+    Setup {
+      rels: &[("rId1", "word/media/image1.png", false)],
+      ..Setup::default()
+    },
+  )
+  .unwrap();
+  paragraph(&read.blocks[0])
+    .inlines
+    .iter()
+    .filter_map(|inline| match inline {
+      Inline::Image(image) => Some(image.cropped),
+      _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn a_source_rectangle_crops_a_picture() {
+  let drawing = |rectangle: &str| {
+    format!(
+      r#"<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1"/>{rectangle}<a:stretch><a:fillRect/></a:stretch></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+  };
+  let body = format!(
+    "<w:p>{}{}{}{}{}</w:p>",
+    drawing(r#"<a:srcRect t="12000"/>"#),
+    drawing(r#"<a:srcRect l="0" r="-4500"/>"#),
+    drawing("<a:srcRect/>"),
+    drawing(r#"<a:srcRect l="0" t="0" r="0" b="0"/>"#),
+    drawing(""),
+  );
+  assert_eq!(crops(&body), [true, true, false, false, false]);
+}
+
+#[test]
+fn a_legacy_picture_can_be_cropped() {
+  let picture = |crop: &str| {
+    format!(
+      r#"<w:r><w:pict><v:shape style="width:72pt;height:36pt"><v:imagedata r:id="rId1" {crop}/></v:shape></w:pict></w:r>"#
+    )
+  };
+  let body = format!(
+    "<w:p>{}{}{}{}</w:p>",
+    picture(r#"croptop="6554f""#),
+    picture(r#"cropleft="0f" cropright=".25""#),
+    picture(r#"croptop="0f" cropbottom="0""#),
+    picture(""),
+  );
+  assert_eq!(crops(&body), [true, true, false, false]);
+}
+
+#[test]
+fn a_drop_down_shows_the_entry_chosen() {
+  // A legacy form's drop-down has no result of its own: Word shows the entry its data names.
+  let body = r#"<w:p><w:r><w:t xml:space="preserve">Terms: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Terms"/><w:ddList><w:result w:val="1"/><w:listEntry w:val="Net 30"/><w:listEntry w:val="Net 60"/></w:ddList></w:ffData></w:fldChar></w:r><w:r><w:instrText> FORMDROPDOWN </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+  let read = read(body);
+  assert_eq!(read.blocks[0].text(), "Terms: Net 60");
+  assert_eq!(read.fields.len(), 1);
+  assert_eq!(read.fields[0].value, "Net 60");
+}
+
+#[test]
+fn a_picture_with_a_vector_form_beside_it_says_so() {
+  let drawing = |inside: &str| {
+    format!(
+      r#"<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1">{inside}</a:blip></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+  };
+  // An icon as Word stores one: the picture the document names is the fallback, and the
+  // drawing it prefers hangs off it.
+  let svg = r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rId2"/></a:ext></a:extLst>"#;
+  let other = r#"<a:extLst><a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"/></a:extLst>"#;
+  let body = format!(
+    "<w:p>{}{}{}</w:p>",
+    drawing(svg),
+    drawing(other),
+    drawing("")
+  );
+  let read = read_with(
+    &body,
+    Setup {
+      rels: &[
+        ("rId1", "word/media/image1.png", false),
+        ("rId2", "word/media/image2.svg", false),
+      ],
+      ..Setup::default()
+    },
+  )
+  .unwrap();
+  let vector: Vec<Option<u32>> = paragraph(&read.blocks[0])
+    .inlines
+    .iter()
+    .filter_map(|inline| match inline {
+      Inline::Image(image) => Some(image.vector),
+      _ => None,
+    })
+    .collect();
+  // The SVG is a picture of the document's like any other, and the second it holds.
+  assert_eq!(vector, [Some(1), None, None]);
+  assert_eq!(
+    read.pictures,
+    [
+      ("word/media/image1.png".to_owned(), false),
+      ("word/media/image2.svg".to_owned(), false),
+    ]
+  );
+}
+
+#[test]
+fn an_equation_nested_past_the_limit_is_a_limit_error() {
+  let fractions = |depth: usize| {
+    format!(
+      r#"<w:p><m:oMath>{}<m:r><m:t>x</m:t></m:r>{}</m:oMath></w:p>"#,
+      "<m:f><m:num>".repeat(depth),
+      "</m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>".repeat(depth)
+    )
+  };
+  // Ten fractions inside each other is a tall equation, and is read.
+  assert_eq!(read(&fractions(10)).blocks[0].text(), "x2222222222");
+  let error = read_with(&fractions(100), Setup::default()).err().unwrap();
+  assert_eq!(
+    error,
+    DocumentError::LimitExceeded("content is nested more than 64 levels deep".to_owned())
+  );
+  // However deep, it is refused and not walked to the bottom of.
+  assert!(read_with(&fractions(50_000), Setup::default()).is_err());
+}
+
+#[test]
+fn a_chart_is_named_where_it_stands_with_the_size_it_is_shown_at() {
+  let drawing = |inside: &str| {
+    format!(
+      r#"<w:drawing><wp:inline><wp:extent cx="4572000" cy="2743200"/><a:graphic><a:graphicData>{inside}</a:graphicData></a:graphic></wp:inline></w:drawing>"#
+    )
+  };
+  let classic = drawing(
+    r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/>"#,
+  );
+  // A chart of the newer kind comes with a picture of itself for applications that cannot
+  // draw it. The chart is what the document holds; the picture is not read beside it.
+  let newer = format!(
+    r#"<mc:AlternateContent><mc:Choice Requires="cx1">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+    drawing(
+      r#"<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="rId2"/>"#
+    ),
+    drawing(r#"<pic:pic><pic:blipFill><a:blip r:embed="rId3"/></pic:blipFill></pic:pic>"#)
+  );
+  let body = format!("<w:p><w:r>{classic}</w:r><w:r>{newer}</w:r></w:p>");
+  let read = read_with(
+    &body,
+    Setup {
+      rels: &[
+        ("rId1", "word/charts/chart1.xml", false),
+        ("rId2", "word/charts/chartEx1.xml", false),
+        ("rId3", "word/media/image1.png", false),
+      ],
+      ..Setup::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(
+    paragraph(&read.blocks[0]).inlines,
+    [Inline::Chart(0), Inline::Chart(1)]
+  );
+  assert_eq!(
+    read.charts,
+    [
+      (
+        "word/charts/chart1.xml".to_owned(),
+        Some(360.0),
+        Some(216.0),
+        1
+      ),
+      (
+        "word/charts/chartEx1.xml".to_owned(),
+        Some(360.0),
+        Some(216.0),
+        1
+      ),
+    ]
+  );
+  assert_eq!(read.pictures, []);
+  // A chart is no text.
+  assert_eq!(read.blocks[0].text(), "");
+}

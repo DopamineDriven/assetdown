@@ -183,7 +183,7 @@ deck.annotations()[0];
 // }
 ```
 
-`images()` has one entry for each place a picture is used. `data` is the bytes as the deck stores them, not re-encoded, and `mime` says what they are. `width` and `height` are pixels, read from the picture's own header. `frame` is where the picture is on the slide, and so the size it is shown at. A slide's background picture has `background: true`. When the deck keeps an SVG beside a raster copy, the raster copy is `data` and the SVG is `vector`.
+`images()` has one entry for each place a picture is used. `data` is the bytes as the deck stores them, not re-encoded, and `mime` says what they are. `width` and `height` are the size the picture's own header states, and are absent when it states none: pixels for a raster picture, and for a vector picture the extent it declares, in its own units. `frame` is where the picture is on the slide, and so the size it is shown at. A slide's background picture has `background: true`. When the deck keeps an SVG beside a raster copy, the raster copy is `data` and the SVG is `vector`.
 
 A link is on a run of text or on a whole shape. It is one `Link` annotation with the `text` it covers, however many runs it is written as. `uri` is an address outside the deck; `dest` is a place inside it, the number of a slide or a jump such as `nextslide`. `rect` is the box of the shape the link is in, as `[x0, y0, x1, y1]` in the page frame `layout()` uses. A comment, in either of the two forms PowerPoint has written them, is a `Comment` annotation with its `content`, `author` and `date`.
 

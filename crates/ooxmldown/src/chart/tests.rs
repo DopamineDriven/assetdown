@@ -111,3 +111,54 @@ fn a_part_with_no_chart_in_it_is_a_chart_with_no_series_and_bad_xml_is_an_error(
   assert_eq!((empty.title, empty.series.len()), (None, 0));
   assert!(read_chart(b"<c:chartSpace").is_err());
 }
+
+#[test]
+fn a_chart_says_whether_it_shows_a_legend() {
+  let bars = format!(
+    "<c:plotArea><c:barChart><c:ser><c:tx>{}</c:tx></c:ser></c:barChart></c:plotArea>",
+    strings(&["Supplier"])
+  );
+  assert!(!chart(&bars).legend);
+  let shown = chart(&format!(
+    r#"{bars}<c:legend><c:legendPos val="r"/></c:legend>"#
+  ));
+  assert!(shown.legend);
+  assert_eq!(shown.series[0].name.as_deref(), Some("Supplier"));
+}
+
+#[test]
+fn a_chart_of_the_newer_kind_is_read_as_its_title_and_series_too() {
+  // A waterfall, a funnel, a treemap and their like are kept in a part of another shape: the
+  // data stands apart from the series, which name it by id.
+  let part = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+    <cx:chartData>
+      <cx:data id="0">
+        <cx:strDim type="cat"><cx:f>Sheet1!$A$2:$A$4</cx:f><cx:lvl ptCount="3"><cx:pt idx="0">Opening</cx:pt><cx:pt idx="1">Packed</cx:pt><cx:pt idx="2">Closing</cx:pt></cx:lvl></cx:strDim>
+        <cx:numDim type="val"><cx:f>Sheet1!$B$2:$B$4</cx:f><cx:lvl ptCount="3" formatCode="General"><cx:pt idx="0">60418</cx:pt><cx:pt idx="2">2904.15</cx:pt></cx:lvl></cx:numDim>
+      </cx:data>
+    </cx:chartData>
+    <cx:chart>
+      <cx:title pos="t" align="ctr" overlay="0"><cx:tx><cx:txData><cx:v>Crates Packed</cx:v></cx:txData></cx:tx></cx:title>
+      <cx:plotArea><cx:plotAreaRegion>
+        <cx:series layoutId="waterfall" uniqueId="{0}"><cx:tx><cx:txData><cx:f>Sheet1!$B$1</cx:f><cx:v>Supplier</cx:v></cx:txData></cx:tx><cx:dataId val="0"/></cx:series>
+      </cx:plotAreaRegion></cx:plotArea>
+      <cx:legend pos="r" align="ctr" overlay="0"/>
+    </cx:chart>
+  </cx:chartSpace>"#;
+  let chart = read_chart(part.as_bytes()).unwrap();
+  assert_eq!(chart.title.as_deref(), Some("Crates Packed"));
+  assert!(chart.legend);
+  assert_eq!(
+    chart.series,
+    [ChartSeries {
+      kind: ChartKind::Other,
+      name: Some("Supplier".to_owned()),
+      categories: vec![
+        "Opening".to_owned(),
+        "Packed".to_owned(),
+        "Closing".to_owned()
+      ],
+      values: vec![Some(60418.0), None, Some(2904.15)],
+    }]
+  );
+}

@@ -41,6 +41,8 @@ pub(crate) struct Read {
   pub tracked: bool,
   pub anchors: HashMap<i64, String>,
   pub pictures: Vec<(String, bool)>,
+  /// Each chart met: its part, the size it is shown at, and its page.
+  pub charts: Vec<(String, Option<f64>, Option<f64>, u32)>,
 }
 
 fn part(root: &str, inner: &str) -> String {
@@ -120,12 +122,34 @@ pub(crate) fn read_with(body: &str, setup: Setup<'_>) -> Result<Read, DocumentEr
     fields,
     tracked,
     anchors: comment_anchors,
+    charts: media
+      .charts
+      .into_iter()
+      .map(|chart| (chart.target, chart.width, chart.height, chart.page))
+      .collect(),
     pictures: media.targets,
   })
 }
 
 pub(crate) fn read(body: &str) -> Read {
   read_with(body, Setup::default()).unwrap()
+}
+
+/// The pictures the readers met, as the document lists them: nothing is known of their bytes.
+fn images_of(media: Media) -> Vec<Image> {
+  media
+    .targets
+    .into_iter()
+    .map(|(name, linked)| Image {
+      name,
+      mime: None,
+      width: None,
+      height: None,
+      metafile: None,
+      data: Vec::new(),
+      linked,
+    })
+    .collect()
 }
 
 /// A whole document from a body and what `setup` gives beside it, put together the way
@@ -215,24 +239,33 @@ pub(crate) fn document(body: &str, setup: Setup<'_>) -> Document {
     comment.anchor_text = comment_anchors.remove(&comment.id).unwrap_or_default();
     comment.page = comment_pages.get(&comment.id).copied().unwrap_or(0);
   }
-  let images = media
-    .targets
-    .into_iter()
-    .map(|(name, linked)| Image {
-      name,
-      mime: None,
-      width: None,
-      height: None,
-      data: Vec::new(),
-      linked,
+  let warnings = media.unread.warnings();
+  // Nothing is known of a chart's part here: it is listed where it stands, and empty.
+  let charts = media
+    .charts
+    .iter()
+    .map(|seen| crate::model::ChartUse {
+      name: seen.target.clone(),
+      chart: ooxmldown::Chart {
+        title: None,
+        legend: false,
+        series: Vec::new(),
+      },
+      display_width: seen.width,
+      display_height: seen.height,
+      page: seen.page,
     })
     .collect();
+  let images = images_of(media);
   Document {
+    main_part: "word/document.xml".to_owned(),
+    parts: vec!["word/document.xml".to_owned()],
     props: DocProps::default(),
     language: styles.language.clone(),
     has_macros: false,
     is_template: false,
     has_tracked_changes: tracked,
+    odd_and_even: false,
     sections,
     blocks,
     headers,
@@ -240,9 +273,10 @@ pub(crate) fn document(body: &str, setup: Setup<'_>) -> Document {
     notes,
     comments,
     images,
+    charts,
     fields,
     page_count: page,
-    warnings: Vec::new(),
+    warnings,
   }
 }
 

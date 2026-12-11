@@ -70,6 +70,7 @@ The document is parsed once, in the constructor, and every method reads from the
 | `annotations()`  | Hyperlinks and comments                                                                     |
 | `formFields()`   | Content controls, legacy form fields and merge fields, with their values                    |
 | `notes()`        | Footnotes and endnotes                                                                      |
+| `charts()`       | Each chart as data: its title, whether it shows a legend, and its series with their values  |
 | `layout()`       | Pages of positioned words, by estimate                                                      |
 | `invoice(opts?)` | Invoice fields, read from those pages                                                       |
 | `document()`     | Everything above except `layout` and `invoice`, in one object, with the headers and footers |
@@ -102,7 +103,13 @@ The reader takes text wherever the document keeps it, and skips only what a read
 | Content controls, hyperlinks, field results | Field codes such as `PAGE` or `MERGEFIELD`                |
 | Tracked insertions                          |                                                           |
 
-A text box's paragraphs follow the paragraph the box is anchored in.
+A text box's paragraphs follow the paragraph the box is anchored in. A drop-down of a legacy form reads as the entry it shows.
+
+A chart is read as data and not as text: `charts()` gives each one's title, whether it shows a legend, and its series with the categories and the values the application last showed, and a `chart` inline marks where it stands. The kinds Office has always written are named (`bar`, `line`, `pie`, `scatter`, and the rest); the newer ones (a waterfall, a funnel, a treemap) read as `other`. Nothing is drawn, and the workbook behind a chart is not opened.
+
+Some content is not read at all, and `metadata().warnings` says so, with a count for each kind: a diagram (SmartArt), a chart whose part the document does not name, content brought in from another file (`altChunk`), a subdocument, and a field that shows something worked out from its instruction with no result kept in the file (`EQ`, `LISTNUM`, `AUTONUM`).
+
+Two kinds of text are kept and marked, because the file holds them and a printed page may not. Hidden text, which Word does not print, is a run with `hidden: true`. The result a field stored the last time Word worked it out is a run with `recomputed: true` when the field is one Word works out again on printing: `PAGE`, `NUMPAGES`, `SECTIONPAGES`, `PAGEREF`, `DATE`, `TIME`, and `PRINTDATE`. The page number on the page may not be the one in the file.
 
 ## Blocks
 
@@ -126,11 +133,12 @@ Inlines are a union on `type` as well:
 
 | `type`       | Fields                                                                                                                                                                |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`       | `text`, and `bold`, `italic`, `underline`, `strike`, `vertical`, `size`, `font`. Formatting is resolved through the styles, and a flag is present only when it is set |
+| `text`       | `text`, and `bold`, `italic`, `underline`, `strike`, `vertical`, `size`, `font`, `hidden`, `recomputed`. Formatting is resolved through the styles, and a flag is present only when it is set |
 | `link`       | `uri` for an address, `dest` for a bookmark, `text`, `inlines`, `page`                                                                                                |
 | `image`      | `image`, `name`, `displayWidth`, `displayHeight`, `altText`, `page`                                                                                                   |
 | `noteRef`    | `note`: the note's place in `notes()`                                                                                                                                 |
 | `commentRef` | `comment`: the comment's id                                                                                                                                           |
+| `chart`      | `chart`: the chart's place in `charts()`                                                                                                                              |
 | `break`      | `kind`: `line`, `page` or `column`                                                                                                                                    |
 | `tab`        |                                                                                                                                                                       |
 
@@ -161,11 +169,15 @@ doc.annotations()[0];
 // { page: 1, part: "body", subtype: "Link", uri: "https://example.com/terms", text: "terms" }
 ```
 
-`images()` has one entry for each place a picture is used. `data` is the bytes as the document stores them, not re-encoded, and `mime` says what they are. `width` and `height` are pixels, read from the picture's own header, and are absent for a vector picture such as an EMF. `displayWidth` and `displayHeight` are the size it is shown at, in points.
+`images()` has one entry for each place a picture is used. `data` is the bytes as the document stores them, not re-encoded, and `mime` says what they are. `width` and `height` are the size the picture's own header states, and are absent when it states none. For a raster picture they are pixels. For a vector picture they are the extent it declares, in its own units: an SVG's user units (its `width` and `height`, or else its `viewBox`), an EMF's device units, and the units of a WMF's placeable header. `displayWidth` and `displayHeight` are the size it is shown at, in points, and `cropped` says whether the document shows only part of the picture there. When the document keeps an SVG beside a raster copy, which is how Word stores an icon, the raster copy is `data` and the SVG is `vector`.
+
+An EMF or a WMF also has `metafile`, which says what it holds: `bitmap` for one bitmap in a wrapper, which is what most pasted pictures are; `drawing` for lines, shapes, or text; and `mixed` for a bitmap with something drawn beside it, or more than one bitmap. A `bitmap` metafile has that bitmap's `width` and `height`. The records are walked and nothing is drawn.
 
 A link made in Word, whether stored as a hyperlink or as an older `HYPERLINK` field, is one `Link` annotation with the `text` it covers. A comment is a `Comment` annotation with its `content`, `author`, `date`, and the `text` it is attached to.
 
 Both lists cover the body, notes, comments, headers and footers; `part` says which. `page` is absent in a header or a footer, which belong to no one page.
+
+`document()` returns each header and footer with `inUse`, which says whether a section prints it. A package can hold one that no page shows: a first-page header in a section with no title page, or an even-page one in a document that does not tell odd and even pages apart.
 
 ## Pages
 
@@ -211,6 +223,26 @@ new DocxDown(buffer, { view: "original" });
 ```
 
 The option is on the constructor and `openAsync`. The free functions read the final view.
+
+## Limits
+
+A document is untrusted input, so the reader stops with `limit exceeded: …` when a package is past one of these bounds:
+
+| Option       | Default   | What it bounds                                               |
+| ------------ | --------- | ------------------------------------------------------------ |
+| `inputBytes` | 64 MiB    | The file as handed in                                        |
+| `entries`    | 10,000    | Entries in the package                                       |
+| `partBytes`  | 64 MiB    | One part once inflated                                       |
+| `totalBytes` | 256 MiB   | Every part read, inflated; a part read twice counts twice    |
+| `xmlNodes`   | 5,000,000 | XML nodes in one part                                        |
+
+A caller that trusts its documents can raise any of them, or lower one, on the constructor and `openAsync`:
+
+```ts
+new DocxDown(buffer, { limits: { partBytes: 512 * 1024 * 1024 } });
+```
+
+A bound that is not a whole number of 0 or more throws `limit must be a whole number of 0 or more: partBytes`. One more bound is fixed: content nested more than 64 levels deep is refused, an equation included.
 
 ## Errors
 

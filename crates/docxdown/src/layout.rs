@@ -195,6 +195,7 @@ impl Flow<'_> {
       Inline::Image(_)
       | Inline::NoteRef(_)
       | Inline::CommentRef(_)
+      | Inline::Chart(_)
       | Inline::Break(BreakKind::Page | BreakKind::Column) => tokens.end_word(),
     });
     tokens.finish()

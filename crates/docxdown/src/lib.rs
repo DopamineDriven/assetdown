@@ -17,6 +17,7 @@ mod meta;
 mod model;
 mod numbering;
 mod pages;
+mod parts;
 mod styles;
 mod text;
 mod walk;
@@ -25,7 +26,8 @@ mod xml;
 use std::collections::HashMap;
 
 use ooxmldown::{
-  Package, PackageError, PackageKind, Relationship, image_info, parse_xml, rels_path,
+  Package, PackageError, PackageKind, Relationship, image_info, metafile_content, parse_xml_within,
+  read_chart, rels_path,
 };
 use roxmltree::Node;
 
@@ -41,17 +43,21 @@ pub use grid::{GridCell, TableGrid, cell_ref, column_letters};
 pub use media::Placement;
 pub use meta::{Metadata, SectionInfo};
 pub use model::{
-  Align, Block, BreakKind, Cell, Comment, Document, Field, FieldKind, Image, ImageRef, Inline,
-  Link, ListItem, Margins, Note, NoteKind, Paragraph, Part, PartRefs, Row, Section, Table, TextRun,
-  VerticalAlign,
+  Align, Block, BreakKind, Cell, ChartUse, Comment, Document, Field, FieldKind, Image, ImageRef,
+  Inline, Link, ListItem, Margins, Note, NoteKind, Paragraph, Part, PartRefs, Row, Section, Table,
+  TextRun, VerticalAlign,
 };
-pub use ooxmldown::DocProps;
+pub use ooxmldown::{Chart, ChartKind, ChartSeries, DocProps, Limits, MetafileContent};
+pub use walk::{each_inline, each_paragraph};
 
 /// How a document is read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
   /// Which side of the tracked changes to read. The final one by default.
   pub view: View,
+  /// How much of a package is read before the reader refuses it. The defaults are
+  /// [`Limits::default`]; a caller that trusts its documents can raise any of them.
+  pub limits: Limits,
 }
 
 /// The first bytes of an OLE compound file.
@@ -94,19 +100,26 @@ fn optional_part(
   }
 }
 
-/// The parsed XML of an optional part, with a warning when it is not well-formed.
+/// The parsed XML of an optional part, with a warning when it is not well-formed. A part with
+/// more than `xml_nodes` nodes is a limit error, as it is for a part the document cannot do
+/// without.
 fn optional_xml<'a>(
   bytes: Option<&'a Vec<u8>>,
   path: Option<&String>,
+  xml_nodes: u32,
   warnings: &mut Vec<String>,
-) -> Option<roxmltree::Document<'a>> {
-  match parse_xml(bytes?) {
-    Ok(doc) => Some(doc),
-    Err(error) => {
+) -> Result<Option<roxmltree::Document<'a>>, DocumentError> {
+  let Some(bytes) = bytes else {
+    return Ok(None);
+  };
+  match parse_xml_within(bytes, xml_nodes) {
+    Ok(doc) => Ok(Some(doc)),
+    Err(PackageError::Malformed(detail)) => {
       let name = path.map_or("a part", String::as_str);
-      warnings.push(format!("{name} was left out: {error}"));
-      None
+      warnings.push(format!("{name} was left out: malformed package: {detail}"));
+      Ok(None)
     }
+    Err(limit) => Err(limit.into()),
   }
 }
 
@@ -174,6 +187,14 @@ fn place_parts(
   }
 }
 
+/// Inflates every part a package holds within `limits`, whether the document names it or not,
+/// and gives their names. [`Document::open_with`] bounds the parts it reads, and reads only the
+/// ones the document names; this is for a caller about to hand the whole package to something
+/// that reads it by its own lights.
+pub fn read_every_part(bytes: Vec<u8>, limits: Limits) -> Result<Vec<String>, DocumentError> {
+  Ok(Package::open_with_limits(bytes, limits)?.read_every_part()?)
+}
+
 impl Document {
   /// Reads a document from the bytes of a `.docx`, `.docm` or `.dotx` file.
   pub fn open(bytes: Vec<u8>) -> Result<Document, DocumentError> {
@@ -186,7 +207,8 @@ impl Document {
         "OLE compound file: a legacy .doc, or a document protected with a password".into(),
       ));
     }
-    let mut package = Package::open(bytes)?;
+    let mut package = Package::open_with_limits(bytes, options.limits)?;
+    let xml_nodes = options.limits.xml_nodes;
     let kind = match package.kind() {
       Ok(kind) => kind,
       Err(PackageError::Malformed(_)) => PackageKind::Other,
@@ -217,40 +239,60 @@ impl Document {
 
     let styles_path = targets("/styles").into_iter().next();
     let styles_bytes = optional_part(&mut package, styles_path.as_ref(), &mut warnings)?;
-    let styles = optional_xml(styles_bytes.as_ref(), styles_path.as_ref(), &mut warnings)
-      .map(|doc| Styles::parse(&doc))
-      .unwrap_or_default();
+    let styles = optional_xml(
+      styles_bytes.as_ref(),
+      styles_path.as_ref(),
+      xml_nodes,
+      &mut warnings,
+    )?
+    .map(|doc| Styles::parse(&doc))
+    .unwrap_or_default();
     let numbering_path = targets("/numbering").into_iter().next();
     let numbering_bytes = optional_part(&mut package, numbering_path.as_ref(), &mut warnings)?;
     let numbering = optional_xml(
       numbering_bytes.as_ref(),
       numbering_path.as_ref(),
+      xml_nodes,
       &mut warnings,
-    )
+    )?
     .map(|doc| Numbering::parse(&doc))
     .unwrap_or_default();
+    let settings_path = targets("/settings").into_iter().next();
+    let settings_bytes = optional_part(&mut package, settings_path.as_ref(), &mut warnings)?;
+    let odd_and_even = parts::odd_and_even(
+      optional_xml(
+        settings_bytes.as_ref(),
+        settings_path.as_ref(),
+        xml_nodes,
+        &mut warnings,
+      )?
+      .as_ref(),
+    );
 
     let footnotes_path = targets("/footnotes").into_iter().next();
     let footnotes_bytes = optional_part(&mut package, footnotes_path.as_ref(), &mut warnings)?;
     let footnotes_xml = optional_xml(
       footnotes_bytes.as_ref(),
       footnotes_path.as_ref(),
+      xml_nodes,
       &mut warnings,
-    );
+    )?;
     let endnotes_path = targets("/endnotes").into_iter().next();
     let endnotes_bytes = optional_part(&mut package, endnotes_path.as_ref(), &mut warnings)?;
     let endnotes_xml = optional_xml(
       endnotes_bytes.as_ref(),
       endnotes_path.as_ref(),
+      xml_nodes,
       &mut warnings,
-    );
+    )?;
     let comments_path = targets("/comments").into_iter().next();
     let comments_bytes = optional_part(&mut package, comments_path.as_ref(), &mut warnings)?;
     let comments_xml = optional_xml(
       comments_bytes.as_ref(),
       comments_path.as_ref(),
+      xml_nodes,
       &mut warnings,
-    );
+    )?;
 
     // Every note and comment gets its place before anything is walked, so that a reference to
     // one can be resolved wherever it turns up.
@@ -340,7 +382,7 @@ impl Document {
         let Some(bytes) = optional_part(package, Some(&path), warnings)? else {
           continue;
         };
-        let Some(doc) = optional_xml(Some(&bytes), Some(&path), warnings) else {
+        let Some(doc) = optional_xml(Some(&bytes), Some(&path), xml_nodes, warnings)? else {
           continue;
         };
         let rels = relationships_of(package, &path)?;
@@ -356,7 +398,7 @@ impl Document {
     let footers = read_parts("/footer", &mut package, &mut media, &mut warnings)?;
 
     let main_bytes = package.part(&main)?;
-    let main_xml = parse_xml(&main_bytes)?;
+    let main_xml = parse_xml_within(&main_bytes, xml_nodes)?;
     let body = child(main_xml.root_element(), "body")
       .ok_or_else(|| DocumentError::Malformed(format!("{main} has no body")))?;
     let mut reader = Reader::for_body(&shared, &main_rels, &mut media, body);
@@ -382,6 +424,35 @@ impl Document {
       comment.page = comment_pages.get(&comment.id).copied().unwrap_or(0);
     }
 
+    let passed_over = media.unread.warnings();
+    let mut charts = Vec::with_capacity(media.charts.len());
+    for seen in std::mem::take(&mut media.charts) {
+      let bytes = optional_part(&mut package, Some(&seen.target), &mut warnings)?;
+      let read = match bytes.as_deref().map(read_chart) {
+        Some(Ok(chart)) => Some(chart),
+        Some(Err(PackageError::Malformed(detail))) => {
+          warnings.push(format!(
+            "{} was left out: malformed package: {detail}",
+            seen.target
+          ));
+          None
+        }
+        Some(Err(limit)) => return Err(limit.into()),
+        // The part is missing, and `optional_part` has said so.
+        None => None,
+      };
+      charts.push(ChartUse {
+        name: seen.target,
+        chart: read.unwrap_or(Chart {
+          title: None,
+          legend: false,
+          series: Vec::new(),
+        }),
+        display_width: seen.width,
+        display_height: seen.height,
+        page: seen.page,
+      });
+    }
     let mut images = Vec::with_capacity(media.targets.len());
     for (target, linked) in media.targets {
       if linked {
@@ -390,6 +461,7 @@ impl Document {
           mime: None,
           width: None,
           height: None,
+          metafile: None,
           data: Vec::new(),
           linked: true,
         });
@@ -397,23 +469,55 @@ impl Document {
       }
       let data = optional_part(&mut package, Some(&target), &mut warnings)?.unwrap_or_default();
       let info = image_info(&data);
+      let metafile = metafile_content(&data);
+      // A metafile that is one bitmap in a wrapper has that bitmap's pixels, which say more of
+      // it than the extent its header declares.
+      let wrapped = match metafile {
+        Some(MetafileContent::Bitmap { width, height }) => Some((width, height)),
+        Some(MetafileContent::Drawing | MetafileContent::Mixed) | None => None,
+      };
       images.push(Image {
         name: target,
         mime: info.map(|i| i.mime),
-        width: info.and_then(|i| i.width),
-        height: info.and_then(|i| i.height),
+        width: wrapped
+          .map(|(width, _)| width)
+          .or(info.and_then(|i| i.width)),
+        height: wrapped
+          .map(|(_, height)| height)
+          .or(info.and_then(|i| i.height)),
+        metafile,
         data,
         linked: false,
       });
     }
 
+    warnings.extend(passed_over);
+    let parts = std::iter::once(&main)
+      .chain(
+        [
+          &styles_path,
+          &numbering_path,
+          &settings_path,
+          &footnotes_path,
+          &endnotes_path,
+          &comments_path,
+        ]
+        .into_iter()
+        .flatten(),
+      )
+      .chain(headers.iter().chain(&footers).map(|part| &part.name))
+      .cloned()
+      .collect();
     let props = package.doc_props()?;
     Ok(Document {
+      main_part: main,
+      parts,
       language: styles.language.clone().or_else(|| props.language.clone()),
       props,
       has_macros,
       is_template,
       has_tracked_changes: tracked,
+      odd_and_even,
       sections,
       blocks,
       headers,
@@ -421,6 +525,7 @@ impl Document {
       notes,
       comments,
       images,
+      charts,
       fields,
       page_count,
       warnings,

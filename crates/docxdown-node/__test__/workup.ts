@@ -1,31 +1,4 @@
-import { resolve } from "node:path";
-
 import { Fs } from "@d0paminedriven/fs";
-// const fs = new Fs(process.cwd());
-
-// const dir = fs
-//   .readDir("__test__/fixtures", { recursive: true })
-//   .filter((v) => v.endsWith(".pdf") && v.lastIndexOf(".") !== -1)
-//   .map((o) => `__test__/fixtures/${o}`);
-
-// const getKeys = dir
-//   .map((o) => o.replace("__test__/fixtures/", ""))
-//   .map((t) => t.slice(0, t.lastIndexOf(".")));
-// console.log(getKeys)
-/**
- *
- * For `Fs` derived methods
- *
- * to access any path, use the *Tmp styled methods
- *
- * to leverage the cwd, use the standard methods
- *
- * eg
- *
- * `readTmp` &rarr; Absolute, uses `resolve(...paths)` where `typeof paths = string[]`
- *
- * `fileToBuffer`&rarr; Standard, uses `relative(process.cwd(), path_arg_is_what_falls_in_here)`
- */
 export class WorkupService extends Fs {
   constructor() {
     super(process.cwd());
@@ -44,12 +17,8 @@ export class WorkupService extends Fs {
     } else return String(err);
   }
 
-  public readAbsPath(paths: string[]) {
-    return resolve(...paths);
-  }
-
   public get workspaceRoot() {
-    return this.readAbsPath([process.cwd(), "../.."]);
+    return this.absPath([process.cwd(), "../.."]);
   }
   public get fixturePaths() {
     return {

@@ -320,7 +320,9 @@ pub struct Image {
   pub name: String,
   /// From the bytes themselves; absent for a linked picture or a format that is not recognized.
   pub mime: Option<&'static str>,
-  /// Pixels, for raster formats whose header states them.
+  /// The size the picture's own header states. Pixels for a raster format. For a vector
+  /// picture, the extent it declares, in its own units: an SVG's user units, an EMF's device
+  /// units, the units of a WMF's placeable header. Absent when the header states none.
   pub width: Option<u32>,
   pub height: Option<u32>,
   /// The bytes as stored. Empty for a linked picture, which lives outside the file.

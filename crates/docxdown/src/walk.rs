@@ -4,7 +4,7 @@ use crate::model::{Block, Inline, Paragraph, Row};
 
 /// Calls `f` with every paragraph under `blocks` in reading order, the ones in table cells
 /// included.
-pub(crate) fn each_paragraph<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Paragraph)) {
+pub fn each_paragraph<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Paragraph)) {
   for block in blocks {
     match block {
       Block::Paragraph(paragraph) => f(paragraph),
@@ -18,7 +18,7 @@ pub(crate) fn each_paragraph<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Par
 }
 
 /// Calls `f` with every inline under `inlines`, a link before what it holds.
-pub(crate) fn each_inline<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
+pub fn each_inline<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
   for inline in inlines {
     f(inline);
     if let Inline::Link(link) = inline {

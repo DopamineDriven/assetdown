@@ -978,7 +978,9 @@ pub struct PptxImage {
   /// The format, read from the bytes themselves; absent for a linked picture or a format that is
   /// not recognized.
   pub mime: Option<String>,
-  /// Pixels, read from the picture's own header; absent for vector formats.
+  /// The size the picture's own header states. Pixels for a raster format. For a vector
+  /// picture, the extent it declares, in its own units: an SVG's user units, an EMF's device
+  /// units, the units of a WMF's placeable header. Absent when the header states none.
   pub width: Option<u32>,
   pub height: Option<u32>,
   /// The bytes as the deck stores them, not re-encoded. Empty for a linked picture, which lives

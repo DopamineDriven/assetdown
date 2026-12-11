@@ -321,14 +321,15 @@ fn pictures_are_listed_where_they_are_placed_with_the_bytes_as_stored() {
     assert!(document.images.get(placement.image as usize).is_some());
   }
 
-  // A vector picture has no pixel size. The first is in a table cell on the first page; each
-  // of the other two is alone in a paragraph that Word marked as starting a page.
+  // These three are metafiles, each one bitmap in a wrapper, so each has that bitmap's pixels.
+  // The first is in a table cell on the first page; each of the other two is alone in a
+  // paragraph that Word marked as starting a page.
   let vector = open("Harvati-2003.docx");
   assert!(
     vector
       .images
       .iter()
-      .all(|i| i.mime == Some("image/emf") && i.width.is_none())
+      .all(|i| i.mime == Some("image/emf") && i.width.is_some() && i.height.is_some())
   );
   let pages: Vec<u32> = vector.placements().iter().filter_map(|p| p.page).collect();
   assert_eq!(pages, [1, 4, 5]);
@@ -584,8 +585,221 @@ fn the_original_view_of_a_document_with_no_changes_is_the_same_document() {
     fixture(SAMPLE),
     Options {
       view: View::Original,
+      ..Options::default()
     },
   )
   .unwrap();
   assert_eq!(last, original);
+}
+
+#[test]
+fn a_wrapped_bitmap_reads_with_its_pixels() {
+  let mut wrapped = 0;
+  for name in FIXTURES {
+    let document = open(name);
+    for image in &document.images {
+      if image.mime == Some("image/emf") {
+        assert!(
+          matches!(image.metafile, Some(MetafileContent::Bitmap { .. })),
+          "{name}: {} holds {:?}",
+          image.name,
+          image.metafile
+        );
+        let Some(MetafileContent::Bitmap { width, height }) = image.metafile else {
+          continue;
+        };
+        assert!(width > 0 && height > 0, "{name}: {}", image.name);
+        // The picture's own size is the bitmap's, which its header does not state.
+        assert_eq!((image.width, image.height), (Some(width), Some(height)));
+        wrapped += 1;
+      } else {
+        assert_eq!(image.metafile, None, "{name}: {}", image.name);
+      }
+    }
+    // A cropped picture says so wherever it is placed.
+    for placement in document.placements() {
+      let _: bool = placement.cropped;
+    }
+  }
+  assert_eq!(wrapped, 3);
+}
+
+#[test]
+fn a_part_is_in_use_when_a_section_prints_it() {
+  use crate::testing::{Setup, document, p};
+  let (usual, first, even) = (p("usual"), p("first page"), p("even pages"));
+  let build = |title_page: &str| {
+    document(
+      &format!(
+        r#"{}<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:headerReference w:type="first" r:id="h2"/><w:headerReference w:type="even" r:id="h3"/>{title_page}</w:sectPr>"#,
+        p("body")
+      ),
+      Setup {
+        rels: &[
+          ("h1", "word/header1.xml", false),
+          ("h2", "word/header2.xml", false),
+          ("h3", "word/header3.xml", false),
+        ],
+        headers: &[
+          ("word/header1.xml", &usual),
+          ("word/header2.xml", &first),
+          ("word/header3.xml", &even),
+        ],
+        ..Setup::default()
+      },
+    )
+  };
+  let mut plain = build("");
+  assert_eq!(plain.headers_in_use(), [0]);
+  assert_eq!(plain.footers_in_use(), Vec::<u32>::new());
+  plain.odd_and_even = true;
+  assert_eq!(plain.headers_in_use(), [0, 2]);
+  let mut titled = build("<w:titlePg/>");
+  assert_eq!(titled.headers_in_use(), [0, 1]);
+  titled.odd_and_even = true;
+  assert_eq!(titled.headers_in_use(), [0, 1, 2]);
+}
+
+#[test]
+fn settings_say_whether_odd_and_even_pages_differ() {
+  let settings = |inner: &str| {
+    format!(
+      r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{inner}</w:settings>"#
+    )
+  };
+  let reads = |inner: &str| {
+    let text = settings(inner);
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    crate::parts::odd_and_even(Some(&doc))
+  };
+  assert!(reads("<w:evenAndOddHeaders/>"));
+  assert!(reads(
+    r#"<w:zoom w:percent="100"/><w:evenAndOddHeaders w:val="true"/>"#
+  ));
+  assert!(!reads(r#"<w:evenAndOddHeaders w:val="0"/>"#));
+  assert!(!reads(r#"<w:zoom w:percent="100"/>"#));
+  assert!(!crate::parts::odd_and_even(None));
+  // No public fixture tells odd and even pages apart.
+  assert!(FIXTURES.iter().all(|name| !open(name).odd_and_even));
+}
+
+#[test]
+fn a_document_past_a_bound_is_refused_with_the_bound_named() {
+  let options = Options {
+    limits: Limits {
+      entries: 1,
+      ..Limits::default()
+    },
+    ..Options::default()
+  };
+  let error = Document::open_with(fixture("Harvati-2003.docx"), options).unwrap_err();
+  assert!(
+    matches!(&error, DocumentError::LimitExceeded(detail) if detail.contains("the limit is 1")),
+    "{error}"
+  );
+}
+
+#[test]
+fn the_node_cap_can_be_lowered_and_is_then_a_limit() {
+  let capped = |xml_nodes: u32| {
+    Document::open_with(
+      fixture("Harvati-2003.docx"),
+      Options {
+        limits: Limits {
+          xml_nodes,
+          ..Limits::default()
+        },
+        ..Options::default()
+      },
+    )
+  };
+  let error = capped(10).unwrap_err();
+  assert_eq!(
+    error,
+    DocumentError::LimitExceeded("a part holds more than 10 XML nodes".to_owned())
+  );
+  // The default lets the same document through, as does a higher cap.
+  assert_eq!(capped(50_000_000).unwrap(), open("Harvati-2003.docx"));
+}
+
+#[test]
+fn content_the_reader_passes_over_is_named_as_left_out() {
+  use crate::testing::{Setup, document, p};
+  let graphic = |uri: &str, inside: &str| {
+    format!(
+      r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><a:graphic><a:graphicData uri="{uri}">{inside}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    )
+  };
+  let chart = graphic(
+    "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/>"#,
+  );
+  let diagram = graphic(
+    "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+    r#"<dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId5"/>"#,
+  );
+  let field = |code: &str| {
+    format!(
+      r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+    )
+  };
+  let body = [
+    p("Delivery Note 60418"),
+    r#"<w:altChunk r:id="rId7"/>"#.to_owned(),
+    r#"<w:p><w:subDoc r:id="rId8"/></w:p>"#.to_owned(),
+    chart.clone(),
+    chart,
+    diagram,
+    field(r"EQ \f(1,2)"),
+    field("LISTNUM"),
+    field("eq \\r(3,x)"),
+    // A field whose result the file does store is read, and is nothing to warn of.
+    r#"<w:p><w:fldSimple w:instr=" AUTHOR "><w:r><w:t>Supplier</w:t></w:r></w:fldSimple></w:p>"#
+      .to_owned(),
+  ]
+  .concat();
+  let document = document(&body, Setup::default());
+  assert_eq!(
+    document.warnings,
+    [
+      "content brought in from other files was left out: 1",
+      "subdocuments were left out: 1",
+      "charts were left out: 2",
+      "diagrams were left out: 1",
+      "fields whose result the file does not store were left out: 3 (EQ, LISTNUM)",
+    ]
+  );
+  // A document with none of these has nothing left out.
+  assert_eq!(
+    crate::testing::document(&p("Delivery Note 60418"), Setup::default()).warnings,
+    Vec::<String>::new()
+  );
+}
+
+#[test]
+fn a_document_says_which_parts_it_was_read_from() {
+  let document = open("Poem-29.docx");
+  assert_eq!(document.main_part, "word/document.xml");
+  assert_eq!(document.parts.first(), Some(&document.main_part));
+  for part in ["word/styles.xml", "word/settings.xml", "word/header1.xml"] {
+    assert!(document.parts.iter().any(|read| read == part), "{part}");
+  }
+  // Pictures are parts too, and are listed with the pictures.
+  assert!(document.parts.iter().all(|part| !part.contains("/media/")));
+}
+
+#[test]
+fn a_whole_package_can_be_held_to_the_bounds() {
+  let names = read_every_part(fixture("Poem-29.docx"), Limits::default()).unwrap();
+  assert!(names.iter().any(|name| name == "word/document.xml"));
+  assert!(names.iter().any(|name| name == "[Content_Types].xml"));
+  let error = read_every_part(
+    fixture("Poem-29.docx"),
+    Limits {
+      part_bytes: 64,
+      ..Limits::default()
+    },
+  )
+  .unwrap_err();
+  assert!(matches!(error, DocumentError::LimitExceeded(_)), "{error}");
 }

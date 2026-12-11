@@ -307,6 +307,50 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@d0paminedriven/docx2pdf-wasm@workspace:crates/docx2pdf-node/wasm":
+  version: 0.0.0-use.local
+  resolution: "@d0paminedriven/docx2pdf-wasm@workspace:crates/docx2pdf-node/wasm"
+  dependencies:
+    "@emnapi/core": "npm:2.0.0-beta.6"
+    "@emnapi/runtime": "npm:2.0.0-beta.6"
+    "@napi-rs/wasm-runtime": "npm:1.3.0"
+  languageName: unknown
+  linkType: soft
+
+"@d0paminedriven/docx2pdf@workspace:crates/docx2pdf-node":
+  version: 0.0.0-use.local
+  resolution: "@d0paminedriven/docx2pdf@workspace:crates/docx2pdf-node"
+  dependencies:
+    "@d0paminedriven/fs": "catalog:dd"
+    "@d0paminedriven/type-utils": "catalog:dd"
+    "@emnapi/core": "catalog:emnapi"
+    "@emnapi/runtime": "catalog:emnapi"
+    "@napi-rs/cli": "catalog:napi"
+    "@napi-rs/wasm-runtime": "catalog:napi"
+    "@oxc-node/core": "catalog:oxc"
+    "@oxc-node/core-wasm32-wasi": "catalog:oxc"
+    "@taplo/cli": "catalog:taplo"
+    "@tybys/wasm-util": "catalog:tybys"
+    "@types/node": "catalog:node"
+    chalk: "catalog:chalk"
+    dotenv: "catalog:dotenv"
+    emnapi: "catalog:emnapi"
+    lint-staged: "catalog:lint"
+    npm-run-all2: "catalog:run-all"
+    oxfmt: "catalog:ox"
+    oxlint: "catalog:ox"
+    playwright-core: "catalog:pw"
+    rolldown: "catalog:rolldown"
+    rolldown-plugin-wasm: "catalog:rolldown"
+    tinybench: "catalog:tiny"
+    tsdown: "catalog:tsdown"
+    tslib: "catalog:ts"
+    tsrs: "catalog:tsrs"
+    tsx: "catalog:tsx"
+    typescript: "catalog:ts"
+  languageName: unknown
+  linkType: soft
+
 "@d0paminedriven/docxdown-wasm@workspace:crates/docxdown-node/wasm":
   version: 0.0.0-use.local
   resolution: "@d0paminedriven/docxdown-wasm@workspace:crates/docxdown-node/wasm"
@@ -351,16 +395,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@d0paminedriven/fs@npm:^12.11.0":
-  version: 12.11.0
-  resolution: "@d0paminedriven/fs@npm:12.11.0"
+"@d0paminedriven/fs@npm:^12.15.0":
+  version: 12.15.0
+  resolution: "@d0paminedriven/fs@npm:12.15.0"
   dependencies:
-    "@d0paminedriven/mimedown": "npm:^0.13.0"
-    "@d0paminedriven/pdfdown": "npm:^0.22.0"
+    "@d0paminedriven/mimedown": "npm:^0.14.0"
+    "@d0paminedriven/pdfdown": "npm:^0.23.0"
+    "@d0paminedriven/type-utils": "npm:^1.3.0"
     dotenv: "npm:^18.0.10"
     dotenv-expand: "npm:^1000.0.0"
-    fflate: "npm:^0.8.3"
-  checksum: 10c0/172979cc78fb23b1d06349cd80dcfa9a129755ca9ffa715cbc9dfd9d07124b21062e1a2e33cdc681cbec56087a02689838304916acf700d9517040144f4c3cbb
+    fflate: "npm:^0.8.4"
+  checksum: 10c0/b0d7c9c4238d7a822f63ca6a7661bb67af9afe5155b9a7df5e2127b7a07a3b4542ef81f92095c83785d97dcdd23800dff07c657d4a489bcf605dd9989c7ca8f6
   languageName: node
   linkType: hard
 
@@ -394,76 +439,76 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@d0paminedriven/mimedown-android-arm64@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-android-arm64@npm:0.13.0"
+"@d0paminedriven/mimedown-android-arm64@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-android-arm64@npm:0.14.0"
   conditions: os=android & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-darwin-arm64@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-darwin-arm64@npm:0.13.0"
+"@d0paminedriven/mimedown-darwin-arm64@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-darwin-arm64@npm:0.14.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-darwin-x64@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-darwin-x64@npm:0.13.0"
+"@d0paminedriven/mimedown-darwin-x64@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-darwin-x64@npm:0.14.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-freebsd-x64@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-freebsd-x64@npm:0.13.0"
+"@d0paminedriven/mimedown-freebsd-x64@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-freebsd-x64@npm:0.14.0"
   conditions: os=freebsd & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-linux-arm-gnueabihf@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-linux-arm-gnueabihf@npm:0.13.0"
+"@d0paminedriven/mimedown-linux-arm-gnueabihf@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-linux-arm-gnueabihf@npm:0.14.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-linux-arm64-gnu@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-linux-arm64-gnu@npm:0.13.0"
+"@d0paminedriven/mimedown-linux-arm64-gnu@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-linux-arm64-gnu@npm:0.14.0"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-linux-arm64-musl@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-linux-arm64-musl@npm:0.13.0"
+"@d0paminedriven/mimedown-linux-arm64-musl@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-linux-arm64-musl@npm:0.14.0"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-linux-x64-gnu@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-linux-x64-gnu@npm:0.13.0"
+"@d0paminedriven/mimedown-linux-x64-gnu@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-linux-x64-gnu@npm:0.14.0"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-linux-x64-musl@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-linux-x64-musl@npm:0.13.0"
+"@d0paminedriven/mimedown-linux-x64-musl@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-linux-x64-musl@npm:0.14.0"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-wasm32-wasi@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-wasm32-wasi@npm:0.13.0"
+"@d0paminedriven/mimedown-wasm32-wasi@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-wasm32-wasi@npm:0.14.0"
   dependencies:
-    "@emnapi/core": "npm:2.0.0-beta.3"
-    "@emnapi/runtime": "npm:2.0.0-beta.3"
-    "@napi-rs/wasm-runtime": "npm:~1.2.7"
+    "@emnapi/core": "npm:2.0.0-beta.6"
+    "@emnapi/runtime": "npm:2.0.0-beta.6"
+    "@napi-rs/wasm-runtime": "npm:1.3.0"
   conditions: cpu=wasm32
   languageName: node
   linkType: hard
@@ -478,44 +523,44 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@d0paminedriven/mimedown-win32-arm64-msvc@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-win32-arm64-msvc@npm:0.13.0"
+"@d0paminedriven/mimedown-win32-arm64-msvc@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-win32-arm64-msvc@npm:0.14.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-win32-ia32-msvc@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-win32-ia32-msvc@npm:0.13.0"
+"@d0paminedriven/mimedown-win32-ia32-msvc@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-win32-ia32-msvc@npm:0.14.0"
   conditions: os=win32 & cpu=ia32
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown-win32-x64-msvc@npm:0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown-win32-x64-msvc@npm:0.13.0"
+"@d0paminedriven/mimedown-win32-x64-msvc@npm:0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown-win32-x64-msvc@npm:0.14.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/mimedown@npm:^0.13.0":
-  version: 0.13.0
-  resolution: "@d0paminedriven/mimedown@npm:0.13.0"
+"@d0paminedriven/mimedown@npm:^0.14.0":
+  version: 0.14.0
+  resolution: "@d0paminedriven/mimedown@npm:0.14.0"
   dependencies:
-    "@d0paminedriven/mimedown-android-arm64": "npm:0.13.0"
-    "@d0paminedriven/mimedown-darwin-arm64": "npm:0.13.0"
-    "@d0paminedriven/mimedown-darwin-x64": "npm:0.13.0"
-    "@d0paminedriven/mimedown-freebsd-x64": "npm:0.13.0"
-    "@d0paminedriven/mimedown-linux-arm-gnueabihf": "npm:0.13.0"
-    "@d0paminedriven/mimedown-linux-arm64-gnu": "npm:0.13.0"
-    "@d0paminedriven/mimedown-linux-arm64-musl": "npm:0.13.0"
-    "@d0paminedriven/mimedown-linux-x64-gnu": "npm:0.13.0"
-    "@d0paminedriven/mimedown-linux-x64-musl": "npm:0.13.0"
-    "@d0paminedriven/mimedown-wasm32-wasi": "npm:0.13.0"
-    "@d0paminedriven/mimedown-win32-arm64-msvc": "npm:0.13.0"
-    "@d0paminedriven/mimedown-win32-ia32-msvc": "npm:0.13.0"
-    "@d0paminedriven/mimedown-win32-x64-msvc": "npm:0.13.0"
+    "@d0paminedriven/mimedown-android-arm64": "npm:0.14.0"
+    "@d0paminedriven/mimedown-darwin-arm64": "npm:0.14.0"
+    "@d0paminedriven/mimedown-darwin-x64": "npm:0.14.0"
+    "@d0paminedriven/mimedown-freebsd-x64": "npm:0.14.0"
+    "@d0paminedriven/mimedown-linux-arm-gnueabihf": "npm:0.14.0"
+    "@d0paminedriven/mimedown-linux-arm64-gnu": "npm:0.14.0"
+    "@d0paminedriven/mimedown-linux-arm64-musl": "npm:0.14.0"
+    "@d0paminedriven/mimedown-linux-x64-gnu": "npm:0.14.0"
+    "@d0paminedriven/mimedown-linux-x64-musl": "npm:0.14.0"
+    "@d0paminedriven/mimedown-wasm32-wasi": "npm:0.14.0"
+    "@d0paminedriven/mimedown-win32-arm64-msvc": "npm:0.14.0"
+    "@d0paminedriven/mimedown-win32-ia32-msvc": "npm:0.14.0"
+    "@d0paminedriven/mimedown-win32-x64-msvc": "npm:0.14.0"
   dependenciesMeta:
     "@d0paminedriven/mimedown-android-arm64":
       optional: true
@@ -543,7 +588,7 @@ __metadata:
       optional: true
     "@d0paminedriven/mimedown-win32-x64-msvc":
       optional: true
-  checksum: 10c0/8f4cd33568da3c68729680cc2f90dffd355873a9da9cdb1ef5fe6eb57df9b848ab39b8c53d369ad1ad0703b7432f3fb6fcecf530e6b51f1a84c4872e027fa748
+  checksum: 10c0/a4ab8acc0e81a1d5f26e335135ca40ef77ec55e86ea71bd27fc10d0f68e49d3c8a77e077191e7356204de26a75f2503042a252d45623537d42c14b01ba852bb9
   languageName: node
   linkType: hard
 
@@ -581,83 +626,83 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@d0paminedriven/pdfdown-android-arm-eabi@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-android-arm-eabi@npm:0.22.0"
+"@d0paminedriven/pdfdown-android-arm-eabi@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-android-arm-eabi@npm:0.23.0"
   conditions: os=android & cpu=arm
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-android-arm64@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-android-arm64@npm:0.22.0"
+"@d0paminedriven/pdfdown-android-arm64@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-android-arm64@npm:0.23.0"
   conditions: os=android & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-darwin-arm64@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-darwin-arm64@npm:0.22.0"
+"@d0paminedriven/pdfdown-darwin-arm64@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-darwin-arm64@npm:0.23.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-darwin-x64@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-darwin-x64@npm:0.22.0"
+"@d0paminedriven/pdfdown-darwin-x64@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-darwin-x64@npm:0.23.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-freebsd-x64@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-freebsd-x64@npm:0.22.0"
+"@d0paminedriven/pdfdown-freebsd-x64@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-freebsd-x64@npm:0.23.0"
   conditions: os=freebsd & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-linux-arm-gnueabihf@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-linux-arm-gnueabihf@npm:0.22.0"
+"@d0paminedriven/pdfdown-linux-arm-gnueabihf@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-linux-arm-gnueabihf@npm:0.23.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-linux-arm64-gnu@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-linux-arm64-gnu@npm:0.22.0"
+"@d0paminedriven/pdfdown-linux-arm64-gnu@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-linux-arm64-gnu@npm:0.23.0"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-linux-arm64-musl@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-linux-arm64-musl@npm:0.22.0"
+"@d0paminedriven/pdfdown-linux-arm64-musl@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-linux-arm64-musl@npm:0.23.0"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-linux-x64-gnu@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-linux-x64-gnu@npm:0.22.0"
+"@d0paminedriven/pdfdown-linux-x64-gnu@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-linux-x64-gnu@npm:0.23.0"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-linux-x64-musl@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-linux-x64-musl@npm:0.22.0"
+"@d0paminedriven/pdfdown-linux-x64-musl@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-linux-x64-musl@npm:0.23.0"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-wasm32-wasi@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-wasm32-wasi@npm:0.22.0"
+"@d0paminedriven/pdfdown-wasm32-wasi@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-wasm32-wasi@npm:0.23.0"
   dependencies:
-    "@emnapi/core": "npm:2.0.0-beta.3"
-    "@emnapi/runtime": "npm:2.0.0-beta.3"
-    "@napi-rs/wasm-runtime": "npm:~1.2.7"
+    "@emnapi/core": "npm:2.0.0-beta.6"
+    "@emnapi/runtime": "npm:2.0.0-beta.6"
+    "@napi-rs/wasm-runtime": "npm:1.3.0"
   conditions: cpu=wasm32
   languageName: node
   linkType: hard
@@ -672,45 +717,45 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@d0paminedriven/pdfdown-win32-arm64-msvc@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-win32-arm64-msvc@npm:0.22.0"
+"@d0paminedriven/pdfdown-win32-arm64-msvc@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-win32-arm64-msvc@npm:0.23.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-win32-ia32-msvc@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-win32-ia32-msvc@npm:0.22.0"
+"@d0paminedriven/pdfdown-win32-ia32-msvc@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-win32-ia32-msvc@npm:0.23.0"
   conditions: os=win32 & cpu=ia32
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown-win32-x64-msvc@npm:0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown-win32-x64-msvc@npm:0.22.0"
+"@d0paminedriven/pdfdown-win32-x64-msvc@npm:0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown-win32-x64-msvc@npm:0.23.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
 
-"@d0paminedriven/pdfdown@npm:^0.22.0":
-  version: 0.22.0
-  resolution: "@d0paminedriven/pdfdown@npm:0.22.0"
+"@d0paminedriven/pdfdown@npm:^0.23.0":
+  version: 0.23.0
+  resolution: "@d0paminedriven/pdfdown@npm:0.23.0"
   dependencies:
-    "@d0paminedriven/pdfdown-android-arm-eabi": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-android-arm64": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-darwin-arm64": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-darwin-x64": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-freebsd-x64": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-linux-arm-gnueabihf": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-linux-arm64-gnu": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-linux-arm64-musl": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-linux-x64-gnu": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-linux-x64-musl": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-wasm32-wasi": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-win32-arm64-msvc": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-win32-ia32-msvc": "npm:0.22.0"
-    "@d0paminedriven/pdfdown-win32-x64-msvc": "npm:0.22.0"
+    "@d0paminedriven/pdfdown-android-arm-eabi": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-android-arm64": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-darwin-arm64": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-darwin-x64": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-freebsd-x64": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-linux-arm-gnueabihf": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-linux-arm64-gnu": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-linux-arm64-musl": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-linux-x64-gnu": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-linux-x64-musl": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-wasm32-wasi": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-win32-arm64-msvc": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-win32-ia32-msvc": "npm:0.23.0"
+    "@d0paminedriven/pdfdown-win32-x64-msvc": "npm:0.23.0"
   dependenciesMeta:
     "@d0paminedriven/pdfdown-android-arm-eabi":
       optional: true
@@ -740,7 +785,7 @@ __metadata:
       optional: true
     "@d0paminedriven/pdfdown-win32-x64-msvc":
       optional: true
-  checksum: 10c0/db9ffe54bcedb7378ab2b2517308f181df8a5b5e26bb37f9788de5118a19155d0552760fac089965713296686ae726a1678e8317af052f258a61a069302cdbb1
+  checksum: 10c0/5db1fd441480879e36579737c95a42ad873f48b753b080196209da13c15b94a9282eb8f748f701b14d715da96a174fbc5464522a38db7a0a188813f40a5d2663
   languageName: node
   linkType: hard
 
@@ -2959,58 +3004,58 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-arm64@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/darwin-arm64@npm:7.1.0-rc.1"
+"@tsrs/darwin-arm64@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/darwin-arm64@npm:7.1.0-rc.3"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-x64@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/darwin-x64@npm:7.1.0-rc.1"
+"@tsrs/darwin-x64@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/darwin-x64@npm:7.1.0-rc.3"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-gnu@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-rc.1"
+"@tsrs/linux-arm64-gnu@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-rc.3"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-musl@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-rc.1"
+"@tsrs/linux-arm64-musl@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-rc.3"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-gnu@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-rc.1"
+"@tsrs/linux-x64-gnu@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-rc.3"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-musl@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-rc.1"
+"@tsrs/linux-x64-musl@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-rc.3"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/win32-arm64@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/win32-arm64@npm:7.1.0-rc.1"
+"@tsrs/win32-arm64@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/win32-arm64@npm:7.1.0-rc.3"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/win32-x64@npm:7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "@tsrs/win32-x64@npm:7.1.0-rc.1"
+"@tsrs/win32-x64@npm:7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "@tsrs/win32-x64@npm:7.1.0-rc.3"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -3044,12 +3089,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:^26.6.11":
-  version: 26.6.11
-  resolution: "@types/node@npm:26.6.11"
+"@types/node@npm:^26.6.12":
+  version: 26.6.12
+  resolution: "@types/node@npm:26.6.12"
   dependencies:
     undici-types: "npm:~8.9.0"
-  checksum: 10c0/9771f1140557ee98f65de05fdc50a4da8d0e602bbbedf206b41f679f95fb52c9a39d854ad813dc3e4f1fb9a4c22f1b4d324607eb299670c515d3ab093701e815
+  checksum: 10c0/b14bf7f9c70115e5fb5d908e59546ec1573a3f04b3df49d49f35e1f439871361e52f585c7e4cb1c4d49e4246aa06f6909bce2570b63803eee13ccfa555786d31
   languageName: node
   linkType: hard
 
@@ -3594,10 +3639,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fflate@npm:^0.8.3":
-  version: 0.8.3
-  resolution: "fflate@npm:0.8.3"
-  checksum: 10c0/eab181ca37f5348ae76d4b6f840e0026e30220e33153289ac942222d8b9638237d486507dbcc09878d724095bd354993a2ee48bbee99c8f2c6440d4448719aa7
+"fflate@npm:^0.8.4":
+  version: 0.8.4
+  resolution: "fflate@npm:0.8.4"
+  checksum: 10c0/3153e13bf21afc3456eead0e895d12d964bfd89e36e67e2be1fb4197835b0618ef4f606049b4b712cc88aaada1175806d9821d7853adfc9cc8e7bc5e6a24e815
   languageName: node
   linkType: hard
 
@@ -4644,18 +4689,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tsrs@npm:^7.1.0-rc.1":
-  version: 7.1.0-rc.1
-  resolution: "tsrs@npm:7.1.0-rc.1"
+"tsrs@npm:^7.1.0-rc.3":
+  version: 7.1.0-rc.3
+  resolution: "tsrs@npm:7.1.0-rc.3"
   dependencies:
-    "@tsrs/darwin-arm64": "npm:7.1.0-rc.1"
-    "@tsrs/darwin-x64": "npm:7.1.0-rc.1"
-    "@tsrs/linux-arm64-gnu": "npm:7.1.0-rc.1"
-    "@tsrs/linux-arm64-musl": "npm:7.1.0-rc.1"
-    "@tsrs/linux-x64-gnu": "npm:7.1.0-rc.1"
-    "@tsrs/linux-x64-musl": "npm:7.1.0-rc.1"
-    "@tsrs/win32-arm64": "npm:7.1.0-rc.1"
-    "@tsrs/win32-x64": "npm:7.1.0-rc.1"
+    "@tsrs/darwin-arm64": "npm:7.1.0-rc.3"
+    "@tsrs/darwin-x64": "npm:7.1.0-rc.3"
+    "@tsrs/linux-arm64-gnu": "npm:7.1.0-rc.3"
+    "@tsrs/linux-arm64-musl": "npm:7.1.0-rc.3"
+    "@tsrs/linux-x64-gnu": "npm:7.1.0-rc.3"
+    "@tsrs/linux-x64-musl": "npm:7.1.0-rc.3"
+    "@tsrs/win32-arm64": "npm:7.1.0-rc.3"
+    "@tsrs/win32-x64": "npm:7.1.0-rc.3"
   dependenciesMeta:
     "@tsrs/darwin-arm64":
       optional: true
@@ -4676,7 +4721,7 @@ __metadata:
   bin:
     tsrs: ./bin/tsrs
     tsrs-lint: ./bin/tsrs-lint
-  checksum: 10c0/f81cd22d38d0367d245cdd9254fc10731a589c30c81f6202665cb697e468da42d1119f0075ba16073459565224fe489c0ae065dec771e8baec1f3b461b2a9004
+  checksum: 10c0/9122dd257352492f94d4ec4af840a2c8d30a61af7ea715f10fa716484c785645274e7ae77fafa9d32c43ebef0b014fab55ae79e35e670d4bb653ac5e5b89f373
   languageName: node
   linkType: hard
 

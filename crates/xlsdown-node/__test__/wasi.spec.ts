@@ -68,6 +68,7 @@ describe("wasm32-wasi build", { skip }, () => {
       assert.equal(meta.sheetCount, 2);
       assert.equal(meta.formulaCount, 1);
       assert.deepEqual(await doc.metadataAsync(), meta);
+      assert.deepEqual(await doc.commentsAsync(), doc.comments());
     }
   );
   it(

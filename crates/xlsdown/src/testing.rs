@@ -284,6 +284,55 @@ pub(crate) fn object(kind: u16) -> Vec<u8> {
   record(0x005D, &data)
 }
 
+/// The object a note's text hangs from, under the number the note names it by.
+pub(crate) fn note_object(number: u16) -> Vec<u8> {
+  let mut data = joined(&[
+    &0x0015u16.to_le_bytes(),
+    &0x0012u16.to_le_bytes(),
+    &25u16.to_le_bytes(),
+    &number.to_le_bytes(),
+  ]);
+  data.resize(22, 0);
+  record(0x005D, &data)
+}
+
+/// The text of the object before it: how many characters it has, then the characters in
+/// records of their own (the first `split` of them in one record and the rest in the next,
+/// where a split is asked for), then how they are set.
+pub(crate) fn object_text(text: &str, split: Option<usize>) -> Vec<u8> {
+  let count = u16::try_from(text.encode_utf16().count()).unwrap();
+  let mut stated = vec![0u8; 18];
+  stated[10..12].copy_from_slice(&count.to_le_bytes());
+  stated[12..14].copy_from_slice(&16u16.to_le_bytes());
+  let mut out = record(0x01B6, &stated);
+  match split {
+    Some(at) => {
+      let (first, rest): (String, String) = (
+        text.chars().take(at).collect(),
+        text.chars().skip(at).collect(),
+      );
+      out.extend(record(0x003C, &characters(&first)));
+      out.extend(record(0x003C, &characters(&rest)));
+    }
+    None => out.extend(record(0x003C, &characters(text))),
+  }
+  out.extend(record(0x003C, &[0u8; 16]));
+  out
+}
+
+/// A note on a cell: the cell, the number of the object that holds its text, and who wrote it.
+pub(crate) fn note(row: u16, col: u16, object: u16, author: &str) -> Vec<u8> {
+  let mut data = joined(&[
+    &row.to_le_bytes(),
+    &col.to_le_bytes(),
+    &0u16.to_le_bytes(),
+    &object.to_le_bytes(),
+    &text(author),
+  ]);
+  data.push(0);
+  record(0x001C, &data)
+}
+
 /// A sheet of a workbook under construction.
 pub(crate) struct SheetSpec {
   name: String,

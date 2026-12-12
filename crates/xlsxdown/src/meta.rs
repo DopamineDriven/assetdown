@@ -141,7 +141,7 @@ impl Workbook {
           chart_count: count(sheet.charts),
           pivot_table_count: count(sheet.pivot_tables),
           link_count: count(sheet.links),
-          comment_count: count(sheet.comments),
+          comment_count: count(sheet.comments.len()),
         }
       })
       .collect();

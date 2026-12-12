@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use xlsxdown::{
-  Cell, CellRange, ColSpec, MAX_CELLS, MAX_FORMULA_CHARS, RowSpec, Sheet, SpreadsheetError, Stored,
-  Styles, cell_ref,
+  Cell, CellRange, ColSpec, Comment, MAX_CELLS, MAX_FORMULA_CHARS, RowSpec, Sheet,
+  SpreadsheetError, Stored, Styles, cell_ref,
 };
 
 use crate::formula::{self, Links};
@@ -110,6 +110,13 @@ struct Reader<'a, 'b> {
   /// The characters a default column holds, and its width when the sheet states it outright.
   column_characters: Option<u16>,
   column_width: Option<u16>,
+  /// The object read last, when it is one a note's text hangs from: the number a note
+  /// names it by. The text that follows an object is that object's.
+  note_object: Option<u16>,
+  /// The text of each such object, by its number.
+  note_texts: HashMap<u16, String>,
+  /// The notes, each with the number of the object that holds its text.
+  notes: Vec<(u16, Comment)>,
 }
 
 impl Reader<'_, '_> {
@@ -367,17 +374,44 @@ impl Reader<'_, '_> {
         }));
       }
       0x01B8 => sheet.links += 1,
-      0x001C => sheet.comments += 1,
+      // A note: its cell, some flags, the number of the object that holds its text, and
+      // who wrote it. The text is the object's, which stands earlier among the records.
+      0x001C => {
+        if let (Some(row), Some(col), Some(object)) =
+          (record.u16_at(0), record.u16_at(2), record.u16_at(6))
+        {
+          let author = record
+            .data
+            .get(8..)
+            .and_then(|named| Parts::one(named).string())
+            .filter(|author| !author.trim().is_empty());
+          self.notes.push((
+            object,
+            Comment {
+              row: u32::from(row),
+              col: u32::from(col),
+              author,
+              text: String::new(),
+              thread: None,
+            },
+          ));
+        }
+      }
       0x00B0 => sheet.pivot_tables += 1,
       // A table, as Excel 2003 keeps one and as a later Excel keeps one in this format.
       0x0872 | 0x0878 => sheet.tables += 1,
       0x00EC => sheet.drawings = 1,
-      // An object: what it is comes first, after the number and the length of that statement.
-      0x005D if record.u16_at(0) == Some(0x0015) => match record.u16_at(4) {
-        Some(0x0008) => sheet.pictures += 1,
-        Some(0x0005) => sheet.charts += 1,
-        _ => {}
-      },
+      // An object: what it is comes first, after the number and the length of that statement,
+      // and then the number it goes by.
+      0x005D if record.u16_at(0) == Some(0x0015) => {
+        self.note_object = None;
+        match record.u16_at(4) {
+          Some(0x0008) => sheet.pictures += 1,
+          Some(0x0005) => sheet.charts += 1,
+          Some(0x0019) => self.note_object = record.u16_at(6),
+          _ => {}
+        }
+      }
       _ => {}
     }
   }
@@ -411,7 +445,7 @@ pub(crate) fn read(
       drawings: 0,
       links: 0,
       tables: 0,
-      comments: 0,
+      comments: Vec::new(),
       pictures: 0,
       charts: 0,
       pivot_tables: 0,
@@ -426,6 +460,9 @@ pub(crate) fn read(
     unwritten: 0,
     column_characters: None,
     column_width: None,
+    note_object: None,
+    note_texts: HashMap::new(),
+    notes: Vec::new(),
   };
   let mut records = Records::from(stream, bound.at);
   let kind = records
@@ -497,6 +534,18 @@ pub(crate) fn read(
       }
       // A table of what-ifs, which is not written out.
       0x0236 => {}
+      // The text of the object before it: how many characters, in the records that carry
+      // this one on, with how they are set after them. Only a note's is kept.
+      0x01B6 => {
+        let more = records.continued();
+        let count = usize::from(record.u16_at(10).unwrap_or(0));
+        if let (Some(object), Some((first, rest))) = (reader.note_object.take(), more.split_first())
+          && count > 0
+          && let Some(text) = Parts::of(first, rest.to_vec()).counted(count)
+        {
+          reader.note_texts.insert(object, text);
+        }
+      }
       0x0203 | 0x027E | 0x00FD | 0x0204 | 0x00D6 | 0x0205 | 0x0006 => {
         reader.settle()?;
         reader.cell(record)?;
@@ -516,8 +565,20 @@ pub(crate) fn read(
     kept,
     taking,
     mut unwritten,
+    mut note_texts,
+    notes,
     ..
   } = reader;
+  // Each note takes the text of the object it names, and they stand in the order of their
+  // cells.
+  sheet.comments = notes
+    .into_iter()
+    .map(|(object, note)| Comment {
+      text: note_texts.remove(&object).unwrap_or_default(),
+      ..note
+    })
+    .collect();
+  sheet.comments.sort_by_key(|note| (note.row, note.col));
   if !ended {
     sheet
       .warnings

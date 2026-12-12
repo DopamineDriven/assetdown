@@ -6,6 +6,7 @@
 //! `...Async` form that does its work on the libuv thread pool.
 
 mod cells;
+mod comments;
 // Public so its enums keep the spellings JavaScript sees (`UBL`, `DMY`) without a lint exception.
 pub mod invoice;
 mod layout;
@@ -22,10 +23,11 @@ use napi_derive::napi;
 use xlsxdown::{SpreadsheetError, Workbook};
 
 use crate::cells::{cells_of, grid_of};
+use crate::comments::comments_of;
 use crate::invoice::{InvoiceOptions, InvoiceResult};
 use crate::layout::{SheetPage, pages_of};
 use crate::meta::{XlsMeta, metadata_of};
-use crate::types::{SheetCells, SheetGrid, SpreadsheetOptions};
+use crate::types::{SheetCells, SheetComments, SheetGrid, SpreadsheetOptions};
 
 // A parsed workbook is handed to worker threads behind an `Arc`.
 const _: () = {
@@ -163,6 +165,26 @@ impl Task for SharedInvoiceTask {
   }
 }
 
+/// Lists the comments of the workbook an `XlsDown` holds, for its `commentsAsync`.
+pub struct SharedCommentsTask {
+  inner: Arc<Workbook>,
+  opts: SpreadsheetOptions,
+}
+
+#[napi]
+impl Task for SharedCommentsTask {
+  type Output = Vec<SheetComments>;
+  type JsValue = Vec<SheetComments>;
+
+  fn compute(&mut self) -> Result<Self::Output> {
+    Ok(comments_of(&self.inner, &self.opts))
+  }
+
+  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    Ok(output)
+  }
+}
+
 /// Counts what the workbook an `XlsDown` holds, for its `metadataAsync`.
 pub struct SharedMetadataTask {
   inner: Arc<Workbook>,
@@ -294,6 +316,24 @@ impl XlsDown {
     AsyncTask::new(SharedInvoiceTask {
       inner: Arc::clone(&self.inner),
       opts: opts.map(Into::into),
+    })
+  }
+
+  /// The notes on the cells of the selected sheets, in the order of their cells: for each,
+  /// its cell, who wrote it, and its text. A sheet with none is listed with none. A workbook
+  /// of this kind has no comment threads, so `thread` is never set. `hiddenCells` does not
+  /// apply: a note is listed whether or not the row or the column of its cell is hidden.
+  #[napi]
+  pub fn comments(&self, opts: Option<SpreadsheetOptions>) -> Vec<SheetComments> {
+    comments_of(&self.inner, &opts.unwrap_or_default())
+  }
+
+  /// `comments` on a worker thread.
+  #[napi]
+  pub fn comments_async(&self, opts: Option<SpreadsheetOptions>) -> AsyncTask<SharedCommentsTask> {
+    AsyncTask::new(SharedCommentsTask {
+      inner: Arc::clone(&self.inner),
+      opts: opts.unwrap_or_default(),
     })
   }
 

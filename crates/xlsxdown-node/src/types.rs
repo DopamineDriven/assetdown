@@ -258,3 +258,55 @@ pub struct SheetGrid {
   #[napi(ts_type = "Record<string, Record<string, SheetCell>>")]
   pub rows: BTreeMap<String, BTreeMap<ColumnKey, SheetCell>>,
 }
+
+/// A reply in a thread of comments.
+#[derive(Debug, Clone, PartialEq)]
+#[napi(object, object_from_js = false)]
+pub struct CommentReply {
+  pub author: Option<String>,
+  /// When it was written, as the file says (`2031-03-04T09:30:00.00`); a file gives no time
+  /// zone with it.
+  pub date: Option<String>,
+  pub text: String,
+}
+
+/// What a thread of comments has that a note has not.
+#[derive(Debug, Clone, PartialEq)]
+#[napi(object, object_from_js = false)]
+pub struct CommentThread {
+  /// When the comment that opens the thread was written, as the file says.
+  pub date: Option<String>,
+  /// Whether the thread was marked as resolved.
+  pub resolved: bool,
+  pub replies: Vec<CommentReply>,
+}
+
+/// A note on a cell, or the comment that opens a thread on it.
+#[derive(Debug, Clone, PartialEq)]
+#[napi(object, object_from_js = false)]
+pub struct CellComment {
+  /// The cell it is on, in A1 form.
+  pub r#ref: String,
+  /// 0-based.
+  pub row: u32,
+  /// 0-based.
+  pub col: u32,
+  /// Who wrote it, where the file says.
+  pub author: Option<String>,
+  /// Its text, whole, as the sheet keeps it. Excel opens a note with its author's name and a
+  /// colon on a line of their own, and that is part of the text.
+  pub text: String,
+  /// The rest of the thread the comment opens; absent for a note.
+  pub thread: Option<CommentThread>,
+}
+
+/// One selected sheet's notes and comment threads, in the order of their cells.
+#[derive(Debug, Clone, PartialEq)]
+#[napi(object, object_from_js = false)]
+pub struct SheetComments {
+  pub sheet: String,
+  /// Position in the workbook, 0-based.
+  pub index: u32,
+  pub hidden: bool,
+  pub comments: Vec<CellComment>,
+}

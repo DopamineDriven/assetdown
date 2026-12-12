@@ -706,6 +706,71 @@ export class XlsTest extends WorkupService {
     return this.ledgerLockedWith(this.excelsOwnPassword);
   }
 
+  /** The object a note's text hangs from, under the number the note names it by. */
+  private noteObject(id: number) {
+    const data = Buffer.alloc(22);
+    data.writeUInt16LE(0x0015, 0);
+    data.writeUInt16LE(0x0012, 2);
+    data.writeUInt16LE(25, 4);
+    data.writeUInt16LE(id, 6);
+    return this.record(0x005d, data);
+  }
+
+  /**
+   * The text of the object before it: how many characters it has, then the characters in a
+   * record of their own, then how they are set.
+   */
+  private objectText(text: string) {
+    const stated = Buffer.alloc(18);
+    stated.writeUInt16LE(text.length, 10);
+    stated.writeUInt16LE(16, 12);
+    return Buffer.concat([
+      this.record(0x01b6, stated),
+      this.record(0x003c, this.characters(text)),
+      this.record(0x003c, Buffer.alloc(16))
+    ]);
+  }
+
+  /** A note on a cell: the cell, the number of the object that holds its text, and who wrote it. */
+  private note(row: number, col: number, object: number, author: string) {
+    return this.record(
+      0x001c,
+      Buffer.concat([
+        this.u16(row),
+        this.u16(col),
+        this.u16(0),
+        this.u16(object),
+        this.text(author),
+        Buffer.from([0])
+      ])
+    );
+  }
+
+  /**
+   * A workbook of two sheets with a note on each of two cells of the first, the later cell's
+   * note first among the records, and none on the second, which is hidden.
+   */
+  public get noted() {
+    return this.file(
+      [this.xf(0)],
+      [
+        {
+          name: "Costs",
+          records: [
+            this.number(0, 0, 0, 1),
+            this.noteObject(7),
+            this.objectText("jdoe:\ncheck the labor rate"),
+            this.noteObject(9),
+            this.objectText("jdoe:\nRate agreed by phone"),
+            this.note(7, 0, 7, "jdoe"),
+            this.note(0, 2, 9, "A. Reviewer")
+          ]
+        },
+        { name: "Notes", hidden: true, records: [this.number(0, 0, 0, 2)] }
+      ]
+    );
+  }
+
   /** The ledger locked with a password of its owner's choosing. */
   public get lockedByItsOwner() {
     return this.ledgerLockedWith("known to its owner");

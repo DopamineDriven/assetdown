@@ -33,7 +33,7 @@ fn sheet(name: &str, index: u32, hidden: bool, cells: BTreeMap<(u32, u32), Cell>
     drawings: 0,
     links: 0,
     tables: 0,
-    comments: 0,
+    comments: Vec::new(),
     pictures: 0,
     charts: 0,
     pivot_tables: 0,

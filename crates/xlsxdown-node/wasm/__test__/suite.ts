@@ -142,6 +142,7 @@ export function wasmSuite(
         assert.deepEqual(await doc.metadataAsync(), meta);
         assert.deepEqual(await doc.layoutAsync(), new XlsxDown(file).layout());
         assert.deepEqual(await doc.invoiceAsync(), doc.invoice());
+        assert.deepEqual(await doc.commentsAsync(), doc.comments());
       }
     );
 

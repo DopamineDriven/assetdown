@@ -12,7 +12,7 @@ use crate::workbook::{
   Cell, Horizontal, Sheet, Stored, Styles, Vertical, Workbook, Xf, read_workbook,
 };
 
-const MAIN: &str = "xl/workbook.xml";
+pub(crate) const MAIN: &str = "xl/workbook.xml";
 const NAMESPACES: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
@@ -316,7 +316,7 @@ pub(crate) fn sheet(name: &str, hidden: bool, cells: &[(&str, Holds<'_>)]) -> Sh
     drawings: 0,
     links: 0,
     tables: 0,
-    comments: 0,
+    comments: Vec::new(),
     pictures: 0,
     charts: 0,
     pivot_tables: 0,

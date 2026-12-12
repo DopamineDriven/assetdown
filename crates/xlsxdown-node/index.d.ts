@@ -66,6 +66,16 @@ export declare class XlsxDown {
   /** `invoice` on a worker thread. */
   invoiceAsync(opts?: InvoiceOptions | undefined | null): Promise<InvoiceResult>
   /**
+   * The notes and the comment threads on the cells of the selected sheets, in the order of
+   * their cells: for each, its cell, who wrote it, and its text, and for a thread when it was
+   * written, whether it was resolved, and its replies with who wrote each and when. A sheet
+   * with none is listed with none. `hiddenCells` does not apply: a comment is listed whether
+   * or not the row or the column of its cell is hidden.
+   */
+  comments(opts?: SpreadsheetOptions | undefined | null): Array<SheetComments>
+  /** `comments` on a worker thread. */
+  commentsAsync(opts?: SpreadsheetOptions | undefined | null): Promise<Array<SheetComments>>
+  /**
    * What the workbook says about itself (title, author, dates) and counts of what it holds,
    * sheet by sheet and in total: cells, formulas, merged ranges, tables, pictures, charts,
    * pivot tables, links and comments. Hidden sheets are counted like any other.
@@ -111,6 +121,45 @@ export interface CellBox {
   y0: number
   x1: number
   y1: number
+}
+
+/** A note on a cell, or the comment that opens a thread on it. */
+export interface CellComment {
+  /** The cell it is on, in A1 form. */
+  ref: string
+  /** 0-based. */
+  row: number
+  /** 0-based. */
+  col: number
+  /** Who wrote it, where the file says. */
+  author?: string
+  /**
+   * Its text, whole, as the sheet keeps it. Excel opens a note with its author's name and a
+   * colon on a line of their own, and that is part of the text.
+   */
+  text: string
+  /** The rest of the thread the comment opens; absent for a note. */
+  thread?: CommentThread
+}
+
+/** A reply in a thread of comments. */
+export interface CommentReply {
+  author?: string
+  /**
+   * When it was written, as the file says (`2031-03-04T09:30:00.00`); a file gives no time
+   * zone with it.
+   */
+  date?: string
+  text: string
+}
+
+/** What a thread of comments has that a note has not. */
+export interface CommentThread {
+  /** When the comment that opens the thread was written, as the file says. */
+  date?: string
+  /** Whether the thread was marked as resolved. */
+  resolved: boolean
+  replies: Array<CommentReply>
 }
 
 /**
@@ -353,6 +402,15 @@ export interface SheetColumn {
   /** Points; zero for a hidden column when hidden cells are excluded. */
   width: number
   hidden: boolean
+}
+
+/** One selected sheet's notes and comment threads, in the order of their cells. */
+export interface SheetComments {
+  sheet: string
+  /** Position in the workbook, 0-based. */
+  index: number
+  hidden: boolean
+  comments: Array<CellComment>
 }
 
 /**

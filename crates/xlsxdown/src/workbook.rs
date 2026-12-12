@@ -14,6 +14,7 @@ use ooxmldown::{DocProps, Package, PackageError, PackageKind, parse_xml};
 use roxmltree::{Document, Node};
 
 use crate::address::{CellRange, MAX_COLS, MAX_ROWS, cell_ref, parse_cell_ref};
+use crate::comments::{self, Comment};
 use crate::error::SpreadsheetError;
 use crate::format::{NumberFormat, SerialKind, iso_date, iso_time, render_general, serial_kind};
 use crate::formula::shift_formula;
@@ -295,8 +296,9 @@ pub(crate) fn parse_shared_strings(bytes: &[u8]) -> Result<Vec<String>, Spreadsh
   )
 }
 
-/// The text of an `<si>` or `<is>`: every `<t>` in order, except those inside `<rPh>`.
-fn rich_text(node: Node<'_, '_>) -> String {
+/// The text of an `<si>`, an `<is>`, or a note: every `<t>` in order, except those inside
+/// `<rPh>`.
+pub(crate) fn rich_text(node: Node<'_, '_>) -> String {
   let mut out = String::new();
   for t in node
     .descendants()
@@ -367,8 +369,8 @@ pub struct Sheet {
   pub links: usize,
   /// Tables the sheet names.
   pub tables: usize,
-  /// Cells with a note or a comment thread.
-  pub comments: usize,
+  /// The notes and the comment threads on the sheet's cells, in the order of their cells.
+  pub comments: Vec<Comment>,
   /// Pictures and charts on the sheet's drawing, those inside groups included.
   pub pictures: usize,
   pub charts: usize,
@@ -527,6 +529,8 @@ pub(crate) fn read_workbook(
       .find(|r| !r.external && r.kind.ends_with(suffix))
       .map(|r| r.target.clone())
   };
+  // Who the workbook's comment threads were written by, where it has any.
+  let people = target_of_kind("/person");
 
   let workbook_xml = source.part(main)?;
   let doc = parse_xml(&workbook_xml)?;
@@ -613,7 +617,7 @@ pub(crate) fn read_workbook(
     if let Some(warning) = print_area_warnings.remove(&position) {
       sheet.warnings.push(warning);
     }
-    read_related(source, path, &mut sheet)?;
+    read_related(source, path, people.as_deref(), &mut sheet)?;
     expand_shared_formulas(&mut sheet, &mut expansion_budget);
     cells_total += sheet.cells.len();
     merges_total += sheet.merges.len();
@@ -645,15 +649,6 @@ fn named_children(node: Node<'_, '_>, name: &str) -> usize {
   node
     .children()
     .filter(|child| child.is_element() && child.tag_name().name() == name)
-    .count()
-}
-
-/// Cells with a note or a comment thread. A thread leaves a `comment` here as well, as the
-/// placeholder Excel writes for readers that predate threads.
-fn count_comments(doc: &Document<'_>) -> usize {
-  doc
-    .descendants()
-    .filter(|n| n.is_element() && n.tag_name().name() == "comment")
     .count()
 }
 
@@ -697,12 +692,14 @@ fn related_part<T>(
   }
 }
 
-/// Count what a sheet holds outside its own part: the cells with comments, the pictures and
-/// charts on its drawing, and its pivot tables. All of it is reached through the sheet's
-/// relationships, so a sheet without any has none of these.
+/// Read what a sheet holds outside its own part: the notes and the comment threads on its
+/// cells, and counts of the pictures and charts on its drawing and of its pivot tables. All
+/// of it is reached through the sheet's relationships, so a sheet without any has none of
+/// these. `people` is the part that lists who the workbook's threads were written by.
 fn read_related(
   source: &mut dyn Source,
   path: &str,
+  people: Option<&str>,
   sheet: &mut Sheet,
 ) -> Result<(), SpreadsheetError> {
   let relationships = match source.relationships(path) {
@@ -710,18 +707,33 @@ fn read_related(
     Err(PackageError::Malformed(_)) => return Ok(()),
     Err(limit) => return Err(limit.into()),
   };
+  let (mut notes, mut threads) = (Vec::new(), Vec::new());
   for relationship in relationships.iter().filter(|r| !r.external) {
     // The last segment of the type names the kind, in the transitional and the strict spelling.
     match relationship.kind.rsplit('/').next() {
       Some("pivotTable") => sheet.pivot_tables += 1,
       Some("comments") => {
-        let counted = related_part(
-          source,
-          &relationship.target,
-          &mut sheet.warnings,
-          count_comments,
-        )?;
-        sheet.comments += counted.unwrap_or(0);
+        let mut left_out = Vec::new();
+        let read = related_part(source, &relationship.target, &mut sheet.warnings, |doc| {
+          comments::notes(doc, &mut left_out)
+        })?;
+        notes.extend(read.unwrap_or_default());
+        sheet.warnings.extend(left_out);
+      }
+      Some("threadedComment") => {
+        // Who wrote them is listed once for the workbook, and asked for only by a sheet
+        // that has a thread.
+        let names = match people {
+          Some(people) => related_part(source, people, &mut sheet.warnings, comments::people)?,
+          None => None,
+        }
+        .unwrap_or_default();
+        let mut left_out = Vec::new();
+        let read = related_part(source, &relationship.target, &mut sheet.warnings, |doc| {
+          comments::threads(doc, &names, &mut left_out)
+        })?;
+        threads.extend(read.unwrap_or_default());
+        sheet.warnings.extend(left_out);
       }
       Some("drawing") => {
         let counted = related_part(
@@ -737,6 +749,7 @@ fn read_related(
       _ => {}
     }
   }
+  sheet.comments = comments::settled(notes, threads);
   Ok(())
 }
 
@@ -786,7 +799,7 @@ pub(crate) fn parse_sheet(
     drawings: 0,
     links: 0,
     tables: 0,
-    comments: 0,
+    comments: Vec::new(),
     pictures: 0,
     charts: 0,
     pivot_tables: 0,

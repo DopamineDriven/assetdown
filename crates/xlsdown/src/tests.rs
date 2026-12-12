@@ -1,4 +1,6 @@
-use xlsxdown::{CellRange, CellValue, Horizontal, Sheet, SpreadsheetError, Vertical, Workbook};
+use xlsxdown::{
+  CellRange, CellValue, Comment, Horizontal, Sheet, SpreadsheetError, Vertical, Workbook,
+};
 
 use super::*;
 use crate::testing::*;
@@ -718,7 +720,7 @@ fn what_else_a_sheet_holds_is_counted() {
       sheet.pictures,
       sheet.charts,
       sheet.links,
-      sheet.comments,
+      sheet.comments.len(),
       sheet.pivot_tables,
       sheet.drawings
     ),
@@ -728,6 +730,81 @@ fn what_else_a_sheet_holds_is_counted() {
   assert_eq!(
     (meta.image_count, meta.link_count, meta.comment_count),
     (2, 2, 1)
+  );
+}
+
+fn noted(row: u32, col: u32, author: Option<&str>, text: &str) -> Comment {
+  Comment {
+    row,
+    col,
+    author: author.map(str::to_string),
+    text: text.to_string(),
+    thread: None,
+  }
+}
+
+#[test]
+fn a_note_gives_its_cell_who_wrote_it_and_its_text() {
+  let book = Book::new().sheet(
+    "S",
+    &[
+      number(0, 0, 0, 1.0),
+      record(0x00EC, &[0u8; 8]),
+      note_object(7),
+      object_text("jdoe:\ncheck the labor rate", None),
+      // A text too long for one record runs on in the next, which may keep its characters
+      // another way: here two bytes to each, for the dash.
+      note_object(9),
+      object_text(
+        "jdoe:\nRate agreed by phone \u{2014} see the contract",
+        Some(12),
+      ),
+      object(8),
+      note(7, 0, 7, "jdoe"),
+      note(0, 2, 9, "A. Reviewer"),
+    ],
+  );
+  let workbook = opened(book);
+  assert_eq!(
+    workbook.sheets[0].comments,
+    [
+      noted(
+        0,
+        2,
+        Some("A. Reviewer"),
+        "jdoe:\nRate agreed by phone \u{2014} see the contract"
+      ),
+      noted(7, 0, Some("jdoe"), "jdoe:\ncheck the labor rate"),
+    ],
+    "in the order of their cells"
+  );
+  assert_eq!(workbook.metadata().comment_count, 2);
+}
+
+#[test]
+fn a_note_has_only_the_text_of_its_own_object_and_no_author_where_none_is_named() {
+  let book = Book::new().sheet(
+    "S",
+    &[
+      number(0, 0, 0, 1.0),
+      // A box of text on the sheet, which is no note, under the number a note names.
+      object(6),
+      object_text("a box of text", None),
+      note(5, 5, 0, ""),
+      // A note whose object the sheet does not hold, and one whose object has no text.
+      note(6, 1, 40, "jdoe"),
+      note_object(41),
+      note(6, 2, 41, "jdoe"),
+    ],
+  );
+  let workbook = opened(book);
+  assert_eq!(
+    workbook.sheets[0].comments,
+    [
+      noted(5, 5, None, ""),
+      noted(6, 1, Some("jdoe"), ""),
+      noted(6, 2, Some("jdoe"), ""),
+    ]
   );
 }
 

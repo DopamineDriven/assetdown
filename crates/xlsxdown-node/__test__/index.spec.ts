@@ -874,3 +874,30 @@ describe("metadata", () => {
     assert.deepEqual(await doc.metadataAsync(), meta);
   });
 });
+
+describe("comments", () => {
+  const doc = new XlsxDown(form);
+  it(
+    "should list each selected sheet, with no comments where it has none",
+    {},
+    () => {
+      const visible = doc.comments();
+      assert.deepEqual(
+        visible.map((sheet) => sheet.sheet),
+        doc.spreadsheetCells().map((sheet) => sheet.sheet)
+      );
+      assert.ok(visible.every((sheet) => sheet.comments.length === 0));
+      assert.equal(
+        doc.comments({ hiddenSheets: true }).length,
+        doc.metadata().sheetCount
+      );
+    }
+  );
+  it("commentsAsync should resolve to what comments returns", {}, async () => {
+    assert.deepEqual(await doc.commentsAsync(), doc.comments());
+    assert.deepEqual(
+      await doc.commentsAsync({ hiddenSheets: true }),
+      doc.comments({ hiddenSheets: true })
+    );
+  });
+});

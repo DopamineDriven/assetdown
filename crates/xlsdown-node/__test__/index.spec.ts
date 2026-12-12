@@ -401,3 +401,69 @@ describe("the async twins", () => {
     }
   );
 });
+
+describe("comments", () => {
+  const noted = new XlsDown(t.noted);
+  it(
+    "should give each note's cell, who wrote it, and its text, in the order of the cells",
+    {},
+    () => {
+      assert.deepEqual(noted.comments(), [
+        {
+          sheet: "Costs",
+          index: 0,
+          hidden: false,
+          comments: [
+            {
+              ref: "C1",
+              row: 0,
+              col: 2,
+              author: "A. Reviewer",
+              text: "jdoe:\nRate agreed by phone"
+            },
+            {
+              ref: "A8",
+              row: 7,
+              col: 0,
+              author: "jdoe",
+              text: "jdoe:\ncheck the labor rate"
+            }
+          ]
+        }
+      ]);
+      assert.equal(noted.metadata().commentCount, 2);
+    }
+  );
+  it(
+    "should list a sheet with no notes, and a hidden one when asked",
+    {},
+    () => {
+      const every = noted.comments({ hiddenSheets: true });
+      assert.deepEqual(
+        every.map((sheet) => [
+          sheet.sheet,
+          sheet.hidden,
+          sheet.comments.length
+        ]),
+        [
+          ["Costs", false, 2],
+          ["Notes", true, 0]
+        ]
+      );
+      assert.deepEqual(
+        noted.comments({ sheets: ["Notes"] }).map((sheet) => sheet.sheet),
+        ["Notes"]
+      );
+      assert.deepEqual(doc.comments(), [
+        { sheet: "Costs", index: 0, hidden: false, comments: [] }
+      ]);
+    }
+  );
+  it("should resolve to the same comments off the thread", {}, async () => {
+    assert.deepEqual(await noted.commentsAsync(), noted.comments());
+    assert.deepEqual(
+      await noted.commentsAsync({ hiddenSheets: true }),
+      noted.comments({ hiddenSheets: true })
+    );
+  });
+});

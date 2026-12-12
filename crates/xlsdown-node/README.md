@@ -46,6 +46,7 @@ workbook.invoice().fields.invoiceId?.value; // the invoice's number, where it ha
 | `spreadsheetGrid(opts?)`  | The same cells keyed by row and column                                                                                                                                                                                                                                     |
 | `layout(opts?)`           | Each sheet set on a page of positioned words                                                                                                                                                                                                                               |
 | `invoice(opts?)`          | Invoice fields read from those pages, with the total and the line items taken from the formulas, each with where it was found                                                                                                                                              |
+| `comments(opts?)`         | The notes on the cells of the selected sheets: for each, its cell, who wrote it, and its text                                                                                                                                                                              |
 | `metadata()`              | What the workbook says about itself (title, author, who saved it last, when it was created and saved, the application and its version, company), and counts of what it holds, sheet by sheet and in total, with whether it holds macros and which date system it counts in |
 
 `spreadsheetCells(buffer, opts?)` and `spreadsheetCellsAsync(buffer, opts?)` are the first of these as functions, for a workbook that is read once.
@@ -81,6 +82,19 @@ fields.items.map((item) => [item.description?.value, item.amount?.value]);
 // [["Bolt", 20], ["Seal", 15.5], ["Labor", 24.5], ["Tax", 6]]
 warnings; // [] when the items come to the total and the labels agree
 ```
+
+## Comments
+
+`comments()` lists the notes people left on a sheet's cells, in the order of the cells. Each has the cell it is on (`ref`, with `row` and `col` counted from nought), who wrote it (`author`, where the file says), and its `text`, whole. Excel opens a note with its author's name and a colon on a line of their own, and that is part of the text as the sheet keeps it. A sheet with no notes is listed with none.
+
+```ts
+workbook.comments();
+// [{ sheet: "Costs", index: 0, hidden: false, comments: [
+//   { ref: "C4", row: 3, col: 2, author: "jdoe", text: "jdoe:\nRate agreed by phone" }
+// ] }]
+```
+
+A workbook of this kind has no comment threads, which a later Excel writes, so a comment's `thread` is never set here. `hiddenCells` does not apply: a note is listed whether or not the row or the column of its cell is hidden.
 
 ## Errors
 

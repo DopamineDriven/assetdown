@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/pdfdown-wasm",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "description": "Rust-powered PDF parsing as WebAssembly, for Node, browsers, and edge runtimes",
   "keywords": [
     "N-API",

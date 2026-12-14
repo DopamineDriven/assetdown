@@ -13,7 +13,7 @@ use super::lexicon::{Field, PageRole, role_of_title};
 use super::parties::{Party, party_block, vendor};
 use super::priors::{Priors, infer};
 use super::segments::{Segment, label_hits, segments, span_of};
-use super::totals::{TotalCandidate, Totals, resolve};
+use super::totals::{Pages, TotalCandidate, Totals, resolve_among};
 use crate::invoice::types::{
   AddressField, AircraftReference, DateField, FieldSpan, InvoiceDocumentType, InvoiceFields,
   InvoiceOptions, InvoiceResult, InvoiceSource, MoneyField, StringField,
@@ -175,6 +175,10 @@ struct Reader<'a> {
   /// The last page with words when it is not the first: where multi-page invoices total up.
   last: Vec<Segment>,
   last_hits: Vec<Vec<Hit>>,
+  /// The readable pages between the first and the last, by their places among the pages.
+  between: Vec<usize>,
+  /// What the pages are to each other: the pages of a document, or a workbook's sheets.
+  among: Pages,
   priors: Priors,
   opts: Option<&'a InvoiceOptions>,
   warnings: Vec<String>,
@@ -389,11 +393,15 @@ impl<'a> Reader<'a> {
       })
   }
 
-  /// Every amount a totals label points at, on the first and the last page.
-  fn money_candidates(&self, field: Field) -> Vec<TotalCandidate> {
+  /// Every amount a totals label points at on these pages, each its segments and their hits.
+  fn money_candidates(
+    &self,
+    field: Field,
+    pages: &[(&Vec<Segment>, &Vec<Vec<Hit>>)],
+  ) -> Vec<TotalCandidate> {
     let separator: Separator = self.priors.separator;
     let mut out = Vec::new();
-    for (segs, hits) in [(&self.first, &self.hits), (&self.last, &self.last_hits)] {
+    for &(segs, hits) in pages {
       // The amounts of this page, each with the label that found it and where it sits from it.
       let mut found: Vec<(usize, Seat, TotalCandidate)> = Vec::new();
       for c in candidates(segs, hits, field) {
@@ -407,6 +415,13 @@ impl<'a> Reader<'a> {
         // nor is a line whose opening is followed by more digits: that is one amount set with
         // its characters apart (`$4 2 , 7 1 0 . 0 0`), and its first piece is not the amount.
         let mut attempts: Vec<(String, Vec<usize>)> = vec![(c.text.clone(), c.words.clone())];
+        // One amount said twice over (a page that makes its bold by drawing every word twice)
+        // is that amount once, and never the two run together as one number.
+        if let [once, rest @ ..] = tokens.as_slice()
+          && rest.iter().all(|token| token == once)
+        {
+          attempts = vec![((*once).to_string(), c.words.clone())];
+        }
         let last = (
           tokens.last().map(|t| (*t).to_string()).unwrap_or_default(),
           c.words.last().copied().into_iter().collect(),
@@ -439,6 +454,12 @@ impl<'a> Reader<'a> {
         let Some(page) = self.page(c.page_index) else {
           continue;
         };
+        // Freight is written as money: to the cent, in groups of three, or with its currency.
+        // A bare number after a label of shipping is a waybill's, an account's, or a count
+        // of pieces.
+        if matches!(field, Field::Shipping | Field::Tax) && !written_as_money(&text, separator) {
+          continue;
+        }
         // An amount that names no currency is in the one that stands beside it on its line,
         // a word of its own before or after it (`TOTAL  AED  5,620.16`), and failing that the
         // one its label names (`Total USD`).
@@ -495,20 +516,66 @@ impl<'a> Reader<'a> {
   /// field's are listed first, as the page prints them and in the order they were met, each
   /// with how well its label and its place speak for it before any reconciling.
   fn totals(&mut self) -> Totals {
-    let mut items = Vec::new();
-    for field in [
+    const FIELDS: [Field; 5] = [
       Field::SubTotal,
       Field::Tax,
       Field::Shipping,
       Field::Total,
       Field::AmountDue,
-    ] {
-      let found = self.money_candidates(field);
+    ];
+    let currency = self.priors.currency.clone();
+    // The first page and the last: where an invoice states its totals.
+    let ends = [(&self.first, &self.hits), (&self.last, &self.last_hits)];
+    let mut found: Vec<Vec<TotalCandidate>> = FIELDS
+      .iter()
+      .map(|&field| self.money_candidates(field, &ends))
+      .collect();
+    let mut totals = resolve_among(&found.concat(), currency.as_deref(), self.among);
+    // Where those two pages state no amounts that add up, the pages between them may: a
+    // summary after a cover page, with the pages of detail behind it. The sheets of a
+    // workbook are not asked: a sheet between is as likely another document.
+    if self.among == Pages::Document && !totals.reconciled && !self.between.is_empty() {
+      let read: Vec<(Vec<Segment>, Vec<Vec<Hit>>)> = self
+        .between
+        .iter()
+        .map(|&index| {
+          let segs = segments(&self.pages[index], index);
+          let hits = label_hits(&segs);
+          (segs, hits)
+        })
+        .collect();
+      let between: Vec<(&Vec<Segment>, &Vec<Vec<Hit>>)> =
+        read.iter().map(|(segs, hits)| (segs, hits)).collect();
+      let mut wider = found.clone();
+      for (held, &field) in wider.iter_mut().zip(&FIELDS) {
+        held.extend(self.money_candidates(field, &between));
+      }
+      let all = resolve_among(&wider.concat(), currency.as_deref(), self.among);
+      // What the two pages gave stands unless a page between adds up to more and states that
+      // amount too: then the amount is one of the parts the page sums.
+      let given = totals.invoice_total.as_ref().map(|total| total.value);
+      let summed = all.invoice_total.as_ref().and_then(|total| {
+        let page = total.span.as_ref()?.page;
+        Some((total.value, page))
+      });
+      let is_a_part = given.zip(summed).is_some_and(|(given, (sum, page))| {
+        sum > given
+          && wider
+            .iter()
+            .flatten()
+            .any(|c| c.span.page == page && (c.amount.value - given).abs() <= 0.005)
+      });
+      if all.reconciled && is_a_part {
+        found = wider;
+        totals = all;
+      }
+    }
+    for (field, found) in FIELDS.iter().zip(&found) {
       if self.opts.and_then(|o| o.include_candidates) == Some(true) && !found.is_empty() {
         // An amount two labels of the field point at (`Sales Tax`, and the `Tax` in it) is
         // listed once, as the better of the two.
         let mut once: Vec<&TotalCandidate> = Vec::new();
-        for c in &found {
+        for c in found {
           match once.iter_mut().find(|held| held.span == c.span) {
             Some(held) if c.base > held.base => *held = c,
             Some(_) => {}
@@ -523,9 +590,8 @@ impl<'a> Reader<'a> {
           .warnings
           .push(format!("candidates for {field:?}: {}", seen.join(" | ")));
       }
-      items.extend(found);
     }
-    resolve(&items, self.priors.currency.as_deref())
+    totals
   }
 
   /// The total when no label pointed at one: of the amounts the given pages state, the one
@@ -823,17 +889,17 @@ pub fn extract_from_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -
 
 /// Header fields from pages by their labels alone, with the last resort's guess beside them.
 pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesRead {
-  read(pages, opts, true)
+  read(pages, opts, Pages::Document)
 }
 
 /// [`read_pages`] with no line items read from the tables of the pages, and so with nothing
 /// that turns on where the lines are (which of two serial numbers stands among them). For a
 /// format that knows its lines another way, as a workbook does from its formulas.
 pub fn read_pages_by_labels(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesRead {
-  read(pages, opts, false)
+  read(pages, opts, Pages::Sheets)
 }
 
-fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: bool) -> PagesRead {
+fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, among: Pages) -> PagesRead {
   let source = source_of(pages);
   let mut warnings = Vec::new();
   // Pages play roles: the invoice's own pages carry the fields; our own purchase order, a
@@ -925,6 +991,12 @@ fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: 
     hits,
     last,
     last_hits,
+    between: readable
+      .iter()
+      .copied()
+      .filter(|&index| index != first_index && Some(index) != last_index)
+      .collect(),
+    among,
     priors,
     opts,
     warnings,
@@ -957,6 +1029,8 @@ fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: 
         hits: po_hits,
         last: Vec::new(),
         last_hits: Vec::new(),
+        between: Vec::new(),
+        among,
         priors: reader.priors.clone(),
         opts,
         warnings: Vec::new(),
@@ -973,17 +1047,44 @@ fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: 
   // The amounts, and the line items they check, before the aircraft: a serial number among
   // the lines may be a part's, and one that stands apart from them is believed before it.
   let totals = reader.totals();
+  let last_resort = if totals.invoice_total.is_none() {
+    reader.last_resort(&readable)
+  } else {
+    None
+  };
+  // Where no label pointed at a total, the lines are checked against the guess at one.
+  let guessed = last_resort.as_ref().map(|guess| guess.total.clone());
+  let total = totals.invoice_total.clone().or(guessed);
   let value = |field: &Option<MoneyField>| field.as_ref().map(|f| f.value);
-  let items = if lines_from_tables {
+  let at = |fields: &[&Option<MoneyField>]| -> Vec<FieldSpan> {
+    fields
+      .iter()
+      .filter_map(|field| field.as_ref()?.span.clone())
+      .collect()
+  };
+  let items = if among == Pages::Document {
     super::items::read(
       pages,
       &readable,
       &super::items::Stated {
-        total: value(&totals.invoice_total),
+        total: value(&total),
         sub_total: value(&totals.sub_total),
         tax: value(&totals.total_tax),
         shipping: value(&totals.shipping_cost),
+        // The amount due where it is the total: one that differs may be a line the labels
+        // misread (`Wheel balance 95.00`), and one that is truly due says so in its label.
+        totals_at: at(&[
+          &total,
+          &totals.sub_total,
+          &totals
+            .amount_due
+            .clone()
+            .filter(|due| value(&total) == Some(due.value)),
+        ]),
+        charges_at: at(&[&totals.total_tax, &totals.shipping_cost]),
+        guessed: totals.invoice_total.is_none(),
       },
+      reader.priors.separator,
       reader.priors.currency.as_deref(),
     )
   } else {
@@ -1032,11 +1133,6 @@ fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: 
   let (customer_name, customer_address, _, _, customer_id) = party_fields(party(Field::BillTo));
   let (_, shipping_address, _, _, _) = party_fields(party(Field::ShipTo));
   let (_, remittance_address, _, _, _) = party_fields(party(Field::RemitTo));
-  let last_resort = if totals.invoice_total.is_none() {
-    reader.last_resort(&readable)
-  } else {
-    None
-  };
   let fields = InvoiceFields {
     sub_total: totals.sub_total,
     total_tax: totals.total_tax,

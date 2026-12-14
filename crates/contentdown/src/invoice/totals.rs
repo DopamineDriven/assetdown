@@ -10,7 +10,9 @@
 //! not a sum. It does not set aside a larger total, or an amount due, on its own page that is
 //! as well labeled and in the same currency. The total of a part of an invoice (`Total
 //! Parts`, `Total For This Discrepancy`) is never a candidate here: the vocabulary knows
-//! those as labels of something this reader does not extract.
+//! those as labels of something this reader does not extract. A subtotal of nought takes no
+//! part in a sum either. And where no sum is found, totals of parts that together come to an
+//! amount due on their page leave the amount due the invoice's total.
 
 use super::amounts::Amount;
 use super::lexicon::Field;
@@ -117,9 +119,29 @@ struct Sum<'a> {
   is_due: bool,
 }
 
+/// What the pages the candidates stand on are to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pages {
+  /// The pages of one document, in their order.
+  Document,
+  /// The sheets of a workbook. Each may be a document of its own, and a larger total on
+  /// another sheet says nothing of this one's.
+  Sheets,
+}
+
+/// [`resolve_among`] the pages of one document.
+#[cfg(test)]
+pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Totals {
+  resolve_among(items, currency, Pages::Document)
+}
+
 /// Reconcile the candidates. `currency` is the document's code for amounts whose token carries
 /// none.
-pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Totals {
+pub(crate) fn resolve_among(
+  items: &[TotalCandidate],
+  currency: Option<&str>,
+  pages: Pages,
+) -> Totals {
   // One amount reached from two labels (`TPS / GST`) is one candidate: keep the best-scored.
   let mut unique: Vec<&TotalCandidate> = Vec::new();
   for c in items {
@@ -158,7 +180,10 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
     .collect();
 
   let mut best: Option<Sum<'_>> = None;
-  for sub in &subs {
+  // A subtotal of nought adds up to nothing: what is added to it is the whole of the sum,
+  // and comes to any total that merely equals it (the freight, and a line that is the
+  // freight's under a column headed `Total`).
+  for sub in subs.iter().filter(|sub| !is_nought(sub)) {
     let total_candidates = totals
       .iter()
       .map(|t| (*t, false))
@@ -268,22 +293,56 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
     .chain(&dues)
     .map(|c| c.span.page)
     .collect();
-  let invoice_total = totals
-    .iter()
-    .copied()
-    .min_by(|a, b| {
-      let in_block = |c: &TotalCandidate| block_pages.contains(&c.span.page);
-      is_nought(a)
-        .cmp(&is_nought(b))
-        .then(in_block(b).cmp(&in_block(a)))
-        .then(b.span.page.cmp(&a.span.page))
-        .then(a.span.y0.total_cmp(&b.span.y0))
-        .then(b.amount.value.total_cmp(&a.amount.value))
+  // The totals of the parts of an invoice (its labor, its parts, its charges) that together
+  // come to an amount due on their page leave that amount the invoice's total: two totals at
+  // the least, every one on the page, and the sum to the cent.
+  let whole = dues.iter().copied().find(|due| {
+    let parts: Vec<&TotalCandidate> = totals
+      .iter()
+      .copied()
+      .filter(|part| part.span.page == due.span.page)
+      .collect();
+    let sum: f64 = parts.iter().map(|part| part.amount.value).sum();
+    parts.len() >= 2 && (sum - due.amount.value).abs() <= 0.005
+  });
+  let invoice_total = whole.or_else(|| {
+    let in_block = |c: &TotalCandidate| block_pages.contains(&c.span.page);
+    let standing = |c: &TotalCandidate| (is_nought(c), !in_block(c));
+    let best = totals.iter().map(|c| standing(c)).min()?;
+    // Each page's own total: the lowest line on it, the largest amount among ties.
+    let mut of_pages: Vec<&TotalCandidate> = Vec::new();
+    for c in totals.iter().copied().filter(|c| standing(c) == best) {
+      match of_pages
+        .iter_mut()
+        .find(|held| held.span.page == c.span.page)
+      {
+        Some(held) => {
+          let lower = c
+            .span
+            .y0
+            .total_cmp(&held.span.y0)
+            .then(held.amount.value.total_cmp(&c.amount.value));
+          if lower == std::cmp::Ordering::Less {
+            *held = c;
+          }
+        }
+        None => of_pages.push(c),
+      }
+    }
+    // Of the pages' totals, the largest: a smaller one on another page is a part's. Among
+    // equals, and among the sheets of a workbook, the last one's.
+    of_pages.into_iter().max_by(|a, b| {
+      let by_amount = match pages {
+        Pages::Document => a.amount.value.total_cmp(&b.amount.value),
+        Pages::Sheets => std::cmp::Ordering::Equal,
+      };
+      by_amount.then(a.span.page.cmp(&b.span.page))
     })
-    .or_else(|| {
-      let owed: Vec<&TotalCandidate> = dues.iter().copied().filter(|d| !is_nought(d)).collect();
-      best_by_base(&owed).or_else(|| best_by_base(&dues))
-    });
+  });
+  let invoice_total = invoice_total.or_else(|| {
+    let owed: Vec<&TotalCandidate> = dues.iter().copied().filter(|d| !is_nought(d)).collect();
+    best_by_base(&owed).or_else(|| best_by_base(&dues))
+  });
   let amount_due = best_by_base(&dues);
   Totals {
     sub_total: best_by_base(&subs).map(|c| money(c, currency, 0.0)),

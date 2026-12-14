@@ -152,7 +152,7 @@ fn a_table_whose_lines_come_to_nothing_the_invoice_states_gives_no_items_and_say
   assert_eq!(
     about_items(&r),
     [
-      "no line items are returned: the page has a table of figures, and the lines of none come to the invoice's total"
+      "no line items are returned: no table's lines and no column of amounts come to the invoice's total"
     ]
   );
   // With no total to check them against, no lines are returned and nothing is said.
@@ -434,7 +434,7 @@ fn what_the_lines_may_come_to_and_which_rows_are_lines() {
 }
 
 #[test]
-fn figures_with_no_words_and_a_column_of_words_with_one_figure_are_not_lines() {
+fn figures_with_no_words_are_not_lines_and_a_column_of_words_is_no_column_of_amounts() {
   // Two columns of figures, and nothing to say what any of them is for.
   let bare = |y: f64, count: &'static str, amount: &'static str| -> Runs<'static> {
     vec![
@@ -451,7 +451,8 @@ fn figures_with_no_words_and_a_column_of_words_with_one_figure_are_not_lines() {
     None,
   );
   assert!(r.fields.items.is_empty());
-  // A column that is words but for one figure, which happens to be the total.
+  // A column that is words but for one figure, which is the total: no column of a table to
+  // add up, and one row that says what the total is for. That row is the invoice's one line.
   let said = |y: f64, what: &'static str, state: &'static str| -> Runs<'static> {
     vec![
       (110.0, y, 10.0, false, what),
@@ -467,11 +468,8 @@ fn figures_with_no_words_and_a_column_of_words_with_one_figure_are_not_lines() {
     ])],
     None,
   );
-  assert!(r.fields.items.is_empty());
-  assert!(
-    about_items(&r).is_empty(),
-    "no column of figures to speak of"
-  );
+  assert_eq!(descriptions(&r.fields.items), ["Labor"]);
+  assert_eq!(amounts(&r.fields.items), [Some(630.5)]);
 }
 
 #[test]
@@ -652,4 +650,35 @@ fn a_reading_by_labels_alone_has_no_lines_from_tables_and_is_otherwise_the_same(
   // Everything else is the same reading.
   assert_eq!(with.fields.invoice_total, without.fields.invoice_total);
   assert_eq!(with.fields.invoice_id, without.fields.invoice_id);
+}
+
+#[test]
+fn a_row_of_a_table_that_holds_a_total_no_label_points_at_is_no_line() {
+  // No label of a total: the amount the page states twice is the reader's guess at one. The
+  // row of the table that holds it states the total, and with a row of nought beside it is
+  // no pair of lines that comes to it.
+  let r = extract_from_pages(
+    &[invoice(vec![
+      parts_line(600.0, HEADING),
+      parts_line(580.0, ["", "Core charge waived", "", "", "0.00"]),
+      parts_line(
+        560.0,
+        ["", "Payable within thirty days", "", "", "6,500.00"],
+      ),
+      vec![(
+        ending(540.0, "USD 6,500.00"),
+        300.0,
+        10.0,
+        false,
+        "USD 6,500.00",
+      )],
+    ])],
+    None,
+  );
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|t| t.value),
+    Some(6500.0)
+  );
+  assert!(r.warnings.iter().any(|w| w.contains("is a last resort")));
+  assert!(r.fields.items.is_empty(), "{:?}", amounts(&r.fields.items));
 }

@@ -1157,6 +1157,7 @@ fn every_total_of_a_part_the_vocabulary_names_is_passed_over() {
     "Labour Total",
     "Parts Total",
     "Materials Total",
+    "Total To Pay by Credit Card",
   ] {
     let part = format!("{label}: 40.00");
     let r = extract_from_pages(
@@ -1304,5 +1305,216 @@ fn a_field_read_by_a_later_reading_is_not_also_counted_as_withheld() {
   assert_eq!(
     withheld(&r),
     ["1 field(s) withheld under the 0.3 confidence floor"]
+  );
+}
+
+#[test]
+fn a_number_after_a_shipping_label_that_is_not_written_as_money_is_not_the_freight() {
+  use super::super::testing::page;
+  let freight = |lines: &[(f64, &str)]| {
+    let mut runs = vec![
+      (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+      (380.0, 300.0, 10.0, false, "Total: $370.50"),
+    ];
+    runs.extend(lines.iter().map(|&(y, text)| (50.0, y, 10.0, false, text)));
+    extract_from_pages(&[page(&runs)], None)
+      .fields
+      .shipping_cost
+      .map(|f| f.value)
+  };
+  // A waybill's number, and an account's, after a label of shipping.
+  assert_eq!(freight(&[(600.0, "Shipping: 884022190755")]), None);
+  assert_eq!(freight(&[(600.0, "Shipping Acct 60418")]), None);
+  // The freight, written to the cent, with the waybill on the line above it.
+  assert_eq!(
+    freight(&[
+      (600.0, "Shipping: 884022190755"),
+      (586.0, "Freight: $25.00")
+    ]),
+    Some(25.0)
+  );
+  assert_eq!(freight(&[(600.0, "Freight: 25.00")]), Some(25.0));
+}
+
+#[test]
+fn an_amount_a_page_draws_twice_over_is_that_amount_once() {
+  use super::super::testing::page;
+  // Bold made by drawing every word twice: the label twice, and the amount twice.
+  let twice = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (300.0, 365.0, 10.0, false, "FREIGHT FREIGHT 68.35 68.35"),
+    (300.0, 340.0, 10.0, false, "TOTAL TOTAL 517.65 517.65"),
+  ]);
+  let r = extract_from_pages(&[twice], None);
+  assert_eq!(
+    r.fields.shipping_cost.as_ref().map(|f| f.value),
+    Some(68.35)
+  );
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|f| f.value),
+    Some(517.65)
+  );
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|f| f.text.as_str()),
+    Some("517.65")
+  );
+}
+
+#[test]
+fn a_summary_between_the_first_page_and_the_last_gives_the_total_its_parts_come_to() {
+  use super::super::testing::page;
+  let numbered = |number: u32, lines: &[(f64, &str)]| {
+    let runs: Vec<(f64, f64, f64, bool, &str)> = lines
+      .iter()
+      .map(|&(y, text)| (300.0, y, 10.0, false, text))
+      .collect();
+    let mut made = page(&runs);
+    made.page = number;
+    made
+  };
+  let cover = || {
+    page(&[
+      (50.0, 760.0, 14.0, true, "INVOICE 2048811"),
+      (330.0, 700.0, 10.0, false, "Invoice Date: 11/06/2026"),
+    ])
+  };
+  let total = |pages: &[PageLayout]| {
+    let r = extract_from_pages(pages, None);
+    let total = r.fields.invoice_total.expect("a total");
+    (total.value, total.span.expect("where it is").page)
+  };
+  // The last page closes on the total of its freight. The page before it states that amount
+  // among the parts it sums, and what they come to.
+  let closing = numbered(
+    3,
+    &[
+      (640.0, "Seal, main gear 1 1,205.00"),
+      (626.0, "Freight Total: 43.00"),
+    ],
+  );
+  let pages = [
+    cover(),
+    numbered(
+      2,
+      &[
+        (640.0, "Labor Total: 1,205.00"),
+        (626.0, "Freight Total: 43.00"),
+        (600.0, "Subtotal: 1,248.00"),
+        (586.0, "Tax: 106.08"),
+        (572.0, "Total: 1,354.08"),
+      ],
+    ),
+    closing.clone(),
+  ];
+  assert_eq!(total(&pages), (1354.08, 2));
+  let r = extract_from_pages(&pages, None);
+  assert_eq!(r.fields.sub_total.as_ref().map(|s| s.value), Some(1248.0));
+  assert_eq!(r.fields.total_tax.as_ref().map(|t| t.value), Some(106.08));
+  // The sheets of a workbook are read by their labels alone, and a sheet between the first
+  // and the last is not asked: it is as likely another document.
+  let sheets = read_pages_by_labels(&pages, None).settled();
+  assert_eq!(
+    sheets.fields.invoice_total.as_ref().map(|t| t.value),
+    Some(43.0)
+  );
+
+  // A page between that adds up to more and does not state what the last page gave is a
+  // part of the invoice with a sum of its own: what the last page gave stands.
+  let pages = [
+    cover(),
+    numbered(
+      2,
+      &[
+        (600.0, "Subtotal: 1,248.00"),
+        (586.0, "Tax: 106.08"),
+        (572.0, "Total: 1,354.08"),
+      ],
+    ),
+    closing,
+  ];
+  assert_eq!(total(&pages), (43.0, 3));
+
+  // One that states it and adds up to less is no summary of it either.
+  let pages = [
+    cover(),
+    numbered(
+      2,
+      &[
+        (626.0, "Freight Total: 2,000.00"),
+        (600.0, "Subtotal: 1,248.00"),
+        (586.0, "Tax: 106.08"),
+        (572.0, "Total: 1,354.08"),
+      ],
+    ),
+    numbered(3, &[(626.0, "Freight Total: 2,000.00")]),
+  ];
+  assert_eq!(total(&pages), (2000.0, 3));
+
+  // Nor is one that states it under a larger total that nothing on the page adds up to.
+  let pages = [
+    cover(),
+    numbered(
+      2,
+      &[(626.0, "Freight Total: 43.00"), (572.0, "Total: 1,354.08")],
+    ),
+    numbered(3, &[(626.0, "Freight Total: 43.00")]),
+  ];
+  assert_eq!(total(&pages), (43.0, 3));
+
+  // Where the first and the last page state amounts that agree, no page between is asked.
+  let pages = [
+    cover(),
+    numbered(
+      2,
+      &[
+        (626.0, "Freight Total: 54.00"),
+        (600.0, "Subtotal: 1,248.00"),
+        (586.0, "Tax: 106.08"),
+        (572.0, "Total: 1,354.08"),
+      ],
+    ),
+    numbered(3, &[(626.0, "Subtotal: 54.00"), (598.0, "Total: 54.00")]),
+  ];
+  assert_eq!(total(&pages), (54.0, 3));
+}
+
+#[test]
+fn a_number_after_a_tax_label_that_is_not_written_as_money_is_not_the_tax() {
+  use super::super::testing::page;
+  let tax = |lines: &[(f64, &str)]| {
+    let mut runs = vec![
+      (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+      (380.0, 300.0, 10.0, false, "Total: $370.50"),
+    ];
+    runs.extend(lines.iter().map(|&(y, text)| (50.0, y, 10.0, false, text)));
+    extract_from_pages(&[page(&runs)], None)
+      .fields
+      .total_tax
+      .map(|f| f.value)
+  };
+  // The number the seller is taxed under, and a rate, after a label of tax.
+  assert_eq!(tax(&[(600.0, "Tax ID: 774120355")]), None);
+  assert_eq!(tax(&[(600.0, "Sales Tax 8")]), None);
+  // The tax, written to the cent, with that number on the line above it.
+  assert_eq!(
+    tax(&[(600.0, "Tax ID: 774120355"), (586.0, "Sales Tax: 27.44")]),
+    Some(27.44)
+  );
+}
+
+#[test]
+fn what_remains_to_be_paid_is_the_amount_due() {
+  use super::super::testing::page;
+  let r = extract_from_pages(
+    &[page(&[
+      (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+      (300.0, 400.0, 10.0, false, "Total Charges: $412.50"),
+      (300.0, 386.0, 10.0, false, "Amount Remaining: $412.50"),
+    ])],
+    None,
+  );
+  assert_eq!(
+    r.fields.amount_due.as_ref().map(|due| due.value),
+    Some(412.5)
   );
 }

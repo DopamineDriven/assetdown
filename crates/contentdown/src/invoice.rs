@@ -5,6 +5,7 @@ pub(crate) mod amounts;
 pub(crate) mod anchors;
 pub(crate) mod dates;
 pub(crate) mod einvoice;
+pub(crate) mod figures;
 pub(crate) mod identifiers;
 pub(crate) mod items;
 pub(crate) mod layout;

@@ -7,28 +7,37 @@
 //! lines come to nothing the invoice states gives none: lines are returned checked, or not at
 //! all.
 
-use super::amounts::has_decimals;
+use super::amounts::{Separator, has_decimals};
+use super::figures;
 use super::lexicon::{Field, find_labels};
 use super::segments::span_of;
-use super::types::{InvoiceItem, MoneyField, NumberField, StringField};
+use super::types::{FieldSpan, InvoiceItem, MoneyField, NumberField, StringField};
 use crate::layout::PageLayout;
 use crate::tables::{ColumnKind, PageTables, Table, TableCell, read as read_tables};
 
 /// How sure a line is that came to the invoice's total with the lines beside it, before what
 /// the recognizer makes of its words.
-const CHECKED: f64 = 0.9;
+pub(crate) const CHECKED: f64 = 0.9;
 
-/// What the invoice states that its lines may come to.
-#[derive(Debug, Clone, Copy, Default)]
+/// What the invoice states that its lines may come to, and where on the pages it states it.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Stated {
   pub total: Option<f64>,
   pub sub_total: Option<f64>,
   pub tax: Option<f64>,
   pub shipping: Option<f64>,
+  /// Where the total, the subtotal, and the amount due were read from.
+  pub totals_at: Vec<FieldSpan>,
+  /// Where the tax and the freight were read from.
+  pub charges_at: Vec<FieldSpan>,
+  /// No label pointed at the total: it is the reader's guess, the amount on the pages written
+  /// most like one. A guess is often one of the lines' own amounts: wherever the pages state
+  /// it, it is the total again, and no line.
+  pub guessed: bool,
 }
 
-/// The items read, what is to be said of the reading, and where the rows they came from lie:
-/// each with its page's place among the pages given and its box.
+/// The items read, what is to be said of the reading, and where the rows of a table they
+/// came from lie: each with its page's place among the pages given and its box.
 #[derive(Debug, Default)]
 pub(crate) struct ItemsRead {
   pub items: Vec<InvoiceItem>,
@@ -120,9 +129,17 @@ fn lines_by<'r, 'a>(
   stated: &Stated,
 ) -> Option<Vec<&'r RowAt<'a>>> {
   let figure = |row: &RowAt<'_>| row.cells[column].number.as_ref().map(|n| n.value);
+  // A guessed total is an amount the pages state, often more than once: wherever a row
+  // holds it, that is the total again, and no line.
+  let is_the_guess = |row: &RowAt<'_>| {
+    stated.guessed
+      && figure(row)
+        .zip(stated.total)
+        .is_some_and(|(amount, total)| same(amount.abs(), total))
+  };
   let with_charges: Vec<&RowAt<'a>> = rows
     .iter()
-    .filter(|row| row.kind != RowKind::Total && figure(row).is_some())
+    .filter(|row| row.kind != RowKind::Total && figure(row).is_some() && !is_the_guess(row))
     .collect();
   let lines_only: Vec<&RowAt<'a>> = with_charges
     .iter()
@@ -272,11 +289,13 @@ fn money(page: &PageLayout, cell: &TableCell, currency: Option<&str>) -> Option<
   })
 }
 
-/// The line items of the pages at `readable`, checked against what the invoice states.
+/// The line items of the pages at `readable`, checked against what the invoice states: from
+/// the tables of the pages, and where no table gives them, from their figures.
 pub(crate) fn read(
   pages: &[PageLayout],
   readable: &[usize],
   stated: &Stated,
+  separator: Separator,
   currency: Option<&str>,
 ) -> ItemsRead {
   let read: Vec<&PageLayout> = readable.iter().filter_map(|&at| pages.get(at)).collect();
@@ -371,9 +390,18 @@ pub(crate) fn read(
       });
     }
   }
-  if out.items.is_empty() && figures {
+  // Where no table gave them, the figures of the pages. Their rows are not kept: only a
+  // table's rows rank a serial number among them below one that stands apart, since a line
+  // stated in a sentence as often names the aircraft the work was done on.
+  if out.items.is_empty() {
+    let by_figures = figures::read(&read, stated, separator, currency);
+    figures |= by_figures.any;
+    out.items = by_figures.items;
+  }
+  // A total that is the reader's guess is nothing to hold the lines to: nothing is said.
+  if out.items.is_empty() && figures && !stated.guessed {
     out.warnings.push(
-      "no line items are returned: the page has a table of figures, and the lines of none come to the invoice's total"
+      "no line items are returned: no table's lines and no column of amounts come to the invoice's total"
         .to_string(),
     );
   }

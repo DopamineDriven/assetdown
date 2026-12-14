@@ -173,3 +173,58 @@ One line for each step finished and each ruling made on the way.
 - Steps 3 to 5 closed (2026-12-13): each rule of the table reader and of the line items was taken out in turn. Half had no test that failed without them on the first run; each now has one, and those that changed nothing were deleted. Format check and clippy clean, and every workspace test passing.
 - Closed for review (2026-12-13): nothing is committed. Each binding that reads invoices was rebuilt and its own suite run against the new reader; the PDF binding's base, OCR, and WebAssembly builds were rebuilt, their declarations regenerated, and their suites run. The recognizer's silence was checked end to end through the OCR build on a scan, a fax image, and a PDF of text. The literals of every added line were looked for in the sample's text and in the report once more.
 - Open, for Andrew: whether the application's own table reader can be read beside this one; whether a sheet's page should give a workbook items from tables where its formulas give none; whether rows from the top of a table down to an unlabeled total should be tried as items; and report item 11.
+
+## 10. After 0.25.0: items from figures
+
+The work side ran 0.25.0 over its sample and set the `items` it returns beside the lines its own reader finds (its note is `reference/follow-up.md`, its reader `reference/layout-lines.ts.md` with its base class in `reference/lines-index.ts.md`; none of the three is quoted here). Two things came of it.
+
+**Totals.** Of the amounts that agreed before and no longer do, one is a fault of step 1 and one was right before only by chance:
+
+- A subtotal of nought with freight added "came to" a line's amount that merely equals the freight. A subtotal of nought adds up to nothing: it takes no part in a sum.
+- Totals of the parts of an invoice (labor, parts, charges) that together come to the amount due say the amount due is the whole. Where no sum is found, and the totals on the page of an amount due come to it, the amount due is the invoice's total.
+
+**Items.** The table reading returns lines on far fewer invoices than the application's reader, and nearly all of the difference is invoices of one line that state it in a sentence, with no table on the page. The application's reader does not read tables. It reads figures: every amount written to the cent, with the words before it; the figures whose right edges stand in line are a column; and a column, or the figures that close their rows, are the lines when they come to the total. That reading is proven on the work side, and its general part belongs here. What stays in the application is what decision 5 kept there: jobs on a work order, the split of labor and material, tax and freight filed as lines, and the signs of a credit.
+
+So `items` gains readings, each asked only where those before it returned nothing, so that no item returned today moves on their account (an item moves only where the total it is checked against did):
+
+1. **Tables** (as released): a column of a chain of tables whose lines come to an amount the invoice states.
+2. **A column of figures**: the amounts written to the cent whose right edges stand within `FIGURE_TIGHT` points of each other, then within `FIGURE_LOOSE`; the column furthest right first. Figures under a label of a total, or of a charge the invoice states apart, are not lines. A figure that only sums up the lines just above it is their subtotal, whatever it is labeled, and is not a line.
+3. **The figures that close their rows**, where no column adds up: amounts that end a row without standing in line.
+4. **One row**: a single row that closes on the total, under no label of a total, is an invoice's one line. A sum the row writes out (`=` and then its result, left as it came out) is read to the cent.
+
+A line read from figures has its amount; its description, the words of its row before the numbers that close it, with a row or two of words under it, or the row above where its own has none; and a quantity and a unit price where two numbers before the amount multiply to it. The lines come to the same amounts as in step 5: the subtotal, the total, or the total less the tax and the freight stated apart.
+
+Named numbers: `FIGURE_TIGHT` and `FIGURE_LOOSE` (the application's reader uses 2.5 and 10 points), and how many rows of words under a line carry its description on (`WORDING_ROWS`, 2 there). Each is checked on the sample before it stands.
+
+Every rule of the figure readings was then taken out in turn, twice over. A rule no test failed without was read out of the sample as well: where the sample did not move either, the rule was deleted (about forty conditions went this way, among them a limit on a label's length, a check on the shape of a result after an equals sign, and several conditions of the discount rule); where it moved, a test was written that fails without it.
+
+Not taken over: a gap between the lines and the total closed by one labeled figure found elsewhere in the document. It is measured first, and built only if it is needed.
+
+Measured here: how many sample invoices return items, and that no header field moves but the totals the two rules above are meant to move. Whether the lines are the ones the system of record holds can only be counted on the work side.
+
+**More of the totals.** Measuring the figure readings turned up faults in the totals that are older than this work, and each was fixed the same way: one rule, the sample read before and after, every moved amount looked at.
+
+- Tax, like freight, is read only where it is written as money: to the cent, in groups of three, or with its currency. A bare number after either label is a waybill, an account, a tax registration, a telephone number, or a rate.
+- An amount a page draws twice over to make it bold is that amount once, not the two run together.
+- The reader took its totals from the first page and the last alone, and long invoices were wrong far more often than short ones. Where those two pages state no amounts that add up, the pages between are now read. A page between is believed over them when its amounts add up to more than they gave and it states their amount among its own: it is the invoice's summary, and what the two pages gave was one of its parts (the last page of the detail closes on the total of its freight, say). Tried and not kept: believing any page between that adds up, which lets a section's own sum stand for the invoice's; and asking the pages between where the two gave only the last-resort guess.
+- Where nothing adds up, a page's own total is the lowest it states, and of the totals two pages state the larger is the invoice's: a smaller one on another page is a part's. Before, the last page's stood whatever the first page said. Tried and not kept: the largest total anywhere on the pages; and an amount both pages state before the larger, which loses a summary whose parts the detail pages repeat.
+- A workbook's sheets are not the pages of one document. Read by their labels, they keep the earlier order (the last sheet's total stands) and a sheet between the first and the last is not asked: measured on the local workbooks, the two page rules moved a few totals there, and more for the worse than for the better. The formulas decide a workbook's total wherever it has them, as before.
+- The vocabulary gains two labels: what remains to be paid is an amount due, and a total "to pay by credit card" is no total of the invoice.
+
+**Items, further.**
+
+- A total no label points at (the last-resort guess) is often one of the lines' own amounts. Lines are checked against it too, but any figure, or row of a table, equal to it is the total again and no line, and a single row is never read as its one line. Tried and not kept: asking for two lines at the least under a guessed total, which only brought a line of nought or a charge in beside the one real line.
+- A figure on a row that opens on a total's label is a total, with or without words of its own in front of it: a row of totals states one under each column. Leaving the unlabeled ones as lines had kept whole tables from adding up.
+- A figure's label is every word since the number before it, however many. A limit of seven words, and a second limit on the one-row reading, were measured and dropped: with them a long row that opens on a total's label was read as a line.
+- A line stated again less a discount. A line that is what the figures closing the rows above it come to, as many of them as it takes, less the percentage its own row names, to the cent, is one line with those rows: its amount is the amount after, `discount` is what was taken off, and the row above that is not nought says what it is for and how many at what price. The price may be the one before the discount or the one after: whichever multiplies out.
+- A row of words under a line is its description carried on, unless it opens on the label of a total. An amount alone on its row is described by the words under it, and by the row above only where there are none: taking both pulled the line before's wrapped words in. Tried and not kept: leaving out any row that opens on a label of the vocabulary, which cut wrapped words and serial numbers from far more descriptions than it cleaned.
+
+**Still open after this round.**
+
+- An attached later page whose amounts add up beats a grand total on page one. Both are sums, and nothing yet says which page is the invoice.
+- A value set flush right under a label set flush right is not read: the reader wants their left edges in line.
+- Two label and amount pairs side by side on one row, the second a count and then its amount (a total of labor, the hours it counts, and then its amount): the amount after the count is taken for a line.
+- A discounted line whose arithmetic does not check to the cent keeps the note as its only description.
+- Whether the figure reading should be asked before the table reading where both add up: only the work side can count it.
+
+- Ruling (2026-12-14): the figure readings are further tiers under the table reading, not a replacement for it. If wrong, the cost is that where a table adds up but splits the invoice otherwise than the figures would, the table's split is returned. The work side's comparison of the two will say.

@@ -434,3 +434,136 @@ fn freight_that_takes_no_part_in_a_sum_that_adds_up_is_returned_and_is_no_surer_
   );
   assert!(t.sub_total.as_ref().unwrap().confidence > 0.9);
 }
+
+#[test]
+fn a_subtotal_of_nought_adds_up_to_nothing() {
+  // A subtotal left at nought in one block, the freight, a line's amount under a column
+  // headed `Total` that is the freight's, and the invoice's own subtotal and amount due.
+  let t = resolve(
+    &[
+      cand(Field::SubTotal, 0.0, 431.0),
+      cand(Field::Shipping, 85.0, 400.0),
+      labeled(Field::Total, 85.0, 500.0, 0.96),
+      cand(Field::SubTotal, 1930.0, 375.0),
+      labeled(Field::AmountDue, 1930.0, 339.0, 0.96),
+    ],
+    None,
+  );
+  assert_eq!(t.invoice_total.as_ref().unwrap().value, 1930.0);
+  assert_eq!(t.sub_total.as_ref().unwrap().value, 1930.0);
+  // With nothing else to go by, nought and the freight are still no sum.
+  let t = resolve(
+    &[
+      cand(Field::SubTotal, 0.0, 431.0),
+      cand(Field::Shipping, 85.0, 400.0),
+      cand(Field::Total, 85.0, 380.0),
+    ],
+    None,
+  );
+  assert!(!t.reconciled);
+}
+
+#[test]
+fn the_totals_of_the_parts_that_come_to_the_amount_due_leave_it_the_invoice_s_total() {
+  // What the charges came to and what the labor came to, side by side, and under them what
+  // is owed: no subtotal, and no sum of one.
+  let parts = |due: f64| {
+    resolve(
+      &[
+        labeled(Field::Total, 240.0, 731.0, 0.90),
+        labeled(Field::Total, 3105.0, 731.0, 0.99),
+        cand(Field::Total, 0.0, 702.0),
+        labeled(Field::AmountDue, due, 663.0, 0.99),
+      ],
+      None,
+    )
+  };
+  let t = parts(3345.0);
+  assert!(!t.reconciled);
+  assert_eq!(t.invoice_total.as_ref().unwrap().value, 3345.0);
+  assert_eq!(t.amount_due.as_ref().unwrap().value, 3345.0);
+  // An amount due they do not come to (a balance brought forward in it, say) is not the
+  // invoice's total: that is still a total the page states.
+  let t = parts(5000.0);
+  assert_eq!(t.invoice_total.as_ref().unwrap().value, 3105.0);
+  // Nor is one they come to only within a few dollars.
+  let t = parts(3347.0);
+  assert_eq!(t.invoice_total.as_ref().unwrap().value, 3105.0);
+  // One total under the amount due is a total, not parts: it is read where it stands.
+  let t = resolve(
+    &[
+      labeled(Field::Total, 3105.0, 731.0, 0.99),
+      labeled(Field::AmountDue, 3105.0, 663.0, 0.99),
+    ],
+    None,
+  );
+  let total = t.invoice_total.as_ref().unwrap();
+  assert_eq!(total.span.as_ref().map(|span| span.y0), Some(731.0));
+  // Parts on another page than the amount due say nothing of it.
+  let mut elsewhere = labeled(Field::AmountDue, 3345.0, 663.0, 0.99);
+  elsewhere.span.page = 2;
+  let t = resolve(
+    &[
+      labeled(Field::Total, 240.0, 731.0, 0.90),
+      labeled(Field::Total, 3105.0, 731.0, 0.99),
+      elsewhere,
+    ],
+    None,
+  );
+  assert_ne!(t.invoice_total.as_ref().unwrap().value, 3345.0);
+}
+
+#[test]
+fn of_the_totals_two_pages_state_the_larger_is_the_invoice_s() {
+  let on = |page: u32, value: f64, y: f64| {
+    let mut c = labeled(Field::Total, value, y, 0.94);
+    c.span.page = page;
+    c
+  };
+  let total = |items: &[TotalCandidate]| {
+    let t = resolve(items, None);
+    let total = t.invoice_total.expect("a total");
+    (total.value, total.span.expect("where it is").page)
+  };
+  // The first page states the whole, and the last closes on the total of one of its parts.
+  assert_eq!(
+    total(&[on(1, 8420.0, 211.0), on(4, 310.0, 592.0)]),
+    (8420.0, 1)
+  );
+  // The other way about: the last page's, where an invoice of several pages totals up.
+  assert_eq!(
+    total(&[on(1, 310.0, 211.0), on(4, 8420.0, 592.0)]),
+    (8420.0, 4)
+  );
+  // A page's own total is the lowest it states, whatever stands above that: a larger amount
+  // higher up a page is not weighed against another page's.
+  assert_eq!(
+    total(&[
+      on(1, 9000.0, 600.0),
+      on(1, 310.0, 211.0),
+      on(4, 8420.0, 592.0)
+    ]),
+    (8420.0, 4)
+  );
+  // A total on a page that also states a tax, a subtotal, or an amount due comes before one
+  // on a page that states none, whichever is the larger.
+  let mut tax = labeled(Field::Tax, 40.0, 225.0, 0.94);
+  tax.span.page = 1;
+  assert_eq!(
+    total(&[on(1, 540.0, 211.0), tax, on(4, 8420.0, 592.0)]),
+    (540.0, 1)
+  );
+  // The sheets of a workbook are not pages of one document: the last sheet's total stands,
+  // whatever a sheet before it states.
+  let sheets = resolve_among(
+    &[on(1, 8420.0, 211.0), on(4, 310.0, 592.0)],
+    None,
+    Pages::Sheets,
+  );
+  assert_eq!(sheets.invoice_total.map(|t| t.value), Some(310.0));
+  // Two pages that state one amount: it is read where the invoice ends.
+  assert_eq!(
+    total(&[on(1, 8420.0, 211.0), on(4, 8420.0, 592.0)]),
+    (8420.0, 4)
+  );
+}

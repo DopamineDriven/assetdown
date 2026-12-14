@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/mimedown",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Convenient mime sniffing for Node",
   "keywords": [
     "N-API",
@@ -90,7 +90,6 @@
     "packageName": "@d0paminedriven/mimedown",
     "targets": [
       "x86_64-pc-windows-msvc",
-      "x86_64-apple-darwin",
       "x86_64-unknown-linux-gnu",
       "x86_64-unknown-linux-musl",
       "aarch64-unknown-linux-gnu",

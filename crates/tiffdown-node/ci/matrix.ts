@@ -123,10 +123,6 @@ const untested = { kind: "none" } as const satisfies NoTest;
 
 const plans = new Map<string, TargetPlan>(
   Object.entries({
-    "x86_64-apple-darwin": {
-      build: { kind: "runner", host: "macos-latest", flags: "" },
-      test: { kind: "host", host: "macos-latest", architecture: "x64" }
-    },
     "aarch64-apple-darwin": {
       build: { kind: "runner", host: "macos-latest", flags: "" },
       test: { kind: "host", host: "macos-latest", architecture: "arm64" }

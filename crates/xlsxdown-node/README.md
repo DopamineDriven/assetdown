@@ -6,7 +6,7 @@
 
 | Platform      | Architecture(s)   |
 | ------------- | ----------------- |
-| macOS         | x64, ARM64        |
+| macOS         | ARM64             |
 | Windows       | x64, ia32, ARM64  |
 | Linux (glibc) | x64, ARM64, ARMv7 |
 | Linux (musl)  | x64, ARM64        |

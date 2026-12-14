@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/tiffdown",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Convenient tiff handling for Node",
   "keywords": [
     "N-API",

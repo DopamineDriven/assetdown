@@ -1,5 +1,7 @@
 name: Build audiodown-node
-description: Build the addon for one target on this runner and upload it as an artifact.
+description: >-
+  Build the addon for one target on this runner and upload it as an artifact. When asked,
+  also run the test suite against it here.
 
 inputs:
   target:
@@ -8,6 +10,11 @@ inputs:
   flags:
     description: Extra `napi build` flags for the target, from ci/matrix.ts.
     default: ""
+  test:
+    description: >-
+      Whether to run the test suite against what was built, on this runner. For a target
+      whose runners are scarce: the build and its test then wait for one runner, not two.
+    default: "false"
 
 runs:
   using: composite
@@ -67,3 +74,7 @@ runs:
           crates/audiodown-node/*.wasi*-deferred.d.ts
           crates/audiodown-node/wasi-worker*.mjs
         if-no-files-found: error
+    - name: Test what was built
+      if: ${{ inputs.test == 'true' }}
+      shell: bash
+      run: yarn workspace @d0paminedriven/audiodown test

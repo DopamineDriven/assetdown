@@ -112,12 +112,20 @@ interface NoTest {
   readonly kind: "none";
 }
 
+/**
+ * Tested by the job that builds it, on the runner that built it. For a target whose runners
+ * are scarce: the build and its test then wait for one runner, not two.
+ */
+interface BuildTest {
+  readonly kind: "build";
+}
+
 type TestPlan = HostTest | DockerTest | WasiTest | NoTest;
 
-interface TargetPlan {
-  readonly build: BuildPlan;
-  readonly test: TestPlan;
-}
+/** Only a target built on a runner can be tested by the job that builds it. */
+type TargetPlan =
+  | { readonly build: BuildPlan; readonly test: TestPlan }
+  | { readonly build: RunnerBuild; readonly test: BuildTest };
 
 const untested = { kind: "none" } as const satisfies NoTest;
 
@@ -125,7 +133,10 @@ const plans = new Map<string, TargetPlan>(
   Object.entries({
     "aarch64-apple-darwin": {
       build: { kind: "runner", host: "macos-latest", flags: "" },
-      test: { kind: "host", host: "macos-latest", architecture: "arm64" }
+      // Tested by the job that builds it. GitHub's macOS arm64 runners are often not to be
+      // had, and a job that gets none is cancelled: a test job of its own would be a second
+      // wait on them.
+      test: { kind: "build" }
     },
     "x86_64-pc-windows-msvc": {
       build: { kind: "runner", host: "windows-latest", flags: "" },
@@ -214,7 +225,13 @@ function dockerImage(node: string, libc: DockerTest["libc"]) {
   return `node:${node}-${libc === "musl" ? "alpine" : "slim"}`;
 }
 
-const build = Array.of<{ target: string; host: string; flags: string }>();
+const build = Array.of<{
+  target: string;
+  host: string;
+  flags: string;
+  /** Whether the build job also runs the test suite against what it built. */
+  test: boolean;
+}>();
 const testHost = Array.of<{
   target: string;
   host: string;
@@ -286,7 +303,12 @@ for (const target of verifiableTargets) {
     );
   }
   if (plan.build.kind === "runner") {
-    build.push({ target, host: plan.build.host, flags: plan.build.flags });
+    build.push({
+      target,
+      host: plan.build.host,
+      flags: plan.build.flags,
+      test: plan.test.kind === "build"
+    });
   } else {
     freebsd = true;
   }

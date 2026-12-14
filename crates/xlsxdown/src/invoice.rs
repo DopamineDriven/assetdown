@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use contentdown::PageLayout;
 use contentdown::invoice::{
   DateField, FieldSpan, InvoiceDocumentType, InvoiceItem, InvoiceOptions, InvoiceResult,
-  MoneyField, NumberField, StringField, document_confidence, read_pages,
+  MoneyField, NumberField, StringField, document_confidence, read_pages_by_labels,
 };
 
 use crate::address::{cell_ref, parse_cell_ref};
@@ -468,7 +468,8 @@ impl Workbook {
       .unzip();
     // The labels first, then the cells and the formulas over them; the page reader's guess
     // at a total is taken only when neither the labels nor the formulas gave one.
-    let mut read = read_pages(&pages, options);
+    // A workbook's line items are the cells its total adds up, never rows read off the page.
+    let mut read = read_pages_by_labels(&pages, options);
     let places = Places::of(self, &pages, &cells);
     // The pages are the visible sheets, in the workbook's order.
     let read_from = read.header_page.and_then(|page| {

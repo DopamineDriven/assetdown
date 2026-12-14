@@ -245,6 +245,7 @@ fn finish(
       words,
       lines,
       images: Vec::new(),
+      rulings: Vec::new(),
       warnings,
     },
     cells,

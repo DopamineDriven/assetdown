@@ -147,3 +147,60 @@ fn a_code_in_a_column_of_its_own_gives_way_to_one_the_page_states_outright() {
   let p = infer_of(&both, None);
   assert_eq!(p.currency.as_deref(), Some("EUR"));
 }
+
+#[test]
+fn a_page_that_says_what_it_is_payable_in_is_in_that_currency_where_nothing_else_says() {
+  let currency = |lines: &[&str]| {
+    let runs: Vec<_> = lines
+      .iter()
+      .enumerate()
+      .map(|(n, text)| (60.0, 700.0 - 40.0 * n as f64, 10.0, false, *text))
+      .collect();
+    infer_of(&segments_at(&page(&runs)), None).currency
+  };
+  // A dollar sign is any dollar; the page says which.
+  assert_eq!(
+    currency(&["Total: $870.35", "Payable in USD"]).as_deref(),
+    Some("USD")
+  );
+  assert_eq!(
+    currency(&["Total: 870.35", "All amounts are in EUR."]).as_deref(),
+    Some("EUR")
+  );
+  assert_eq!(
+    currency(&["Total: 870.35", "Prices quoted in GBP"]).as_deref(),
+    Some("GBP")
+  );
+  assert_eq!(
+    currency(&["Total: 990,71", "Pagadero en MXN"]).as_deref(),
+    Some("MXN")
+  );
+  // Each word of paying or of prices the reader knows.
+  for word in [
+    "payable", "payment", "payments", "pay", "remit", "amount", "amounts", "price", "prices",
+    "priced", "invoiced", "billed", "charges", "pagadero", "pagar", "precios", "payer", "prix",
+    "zahlbar", "preise",
+  ] {
+    let line = format!("{word} in CHF");
+    assert_eq!(
+      currency(&["Total: 870.35", line.as_str()]).as_deref(),
+      Some("CHF"),
+      "{word}"
+    );
+  }
+  // Letters that spell a code after `in`, on a line that says nothing of paying or prices.
+  assert_eq!(currency(&["Total: 870.35", "PACKED IN ALL CASES"]), None);
+  assert_eq!(
+    currency(&["Total: 870.35", "Payable to USD Holdings"]),
+    None
+  );
+  // What the amounts themselves are written in comes first.
+  assert_eq!(
+    currency(&["Total EUR 300.00", "Payable in USD"]).as_deref(),
+    Some("EUR")
+  );
+  assert_eq!(
+    currency(&["Payable in USD", "Total 300.00 \u{20ac}"]).as_deref(),
+    Some("EUR")
+  );
+}

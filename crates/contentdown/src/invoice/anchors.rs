@@ -34,6 +34,9 @@ pub(crate) struct Candidate {
   /// The page's position in the array it came from.
   pub page_index: usize,
   pub label: &'static Label,
+  /// Which label of the page found it, by a number the candidates of one label share: the
+  /// rest of its line, the line under it, and what stands to its right are one label's.
+  pub found_by: usize,
   pub label_score: f64,
   pub geometry_score: f64,
   pub ocr_confidence: Option<f64>,
@@ -66,6 +69,7 @@ fn same_line(segments: &[Segment], hit: &Hit, s: &Segment) -> Option<Candidate> 
     words,
     page_index: s.page_index,
     label: hit.label,
+    found_by: 0,
     label_score: hit.score,
     geometry_score: 1.0,
     ocr_confidence: s.ocr_confidence,
@@ -136,7 +140,7 @@ fn under_total_header(segments: &[Segment], t: &Segment) -> bool {
 fn is_money(field: Field) -> bool {
   matches!(
     field,
-    Field::SubTotal | Field::Tax | Field::Total | Field::AmountDue
+    Field::SubTotal | Field::Tax | Field::Shipping | Field::Total | Field::AmountDue
   )
 }
 
@@ -147,6 +151,7 @@ fn neighbor(t: &Segment, hit: &Hit, seat: Seat, geometry: f64) -> Candidate {
     words: t.words.clone(),
     page_index: t.page_index,
     label: hit.label,
+    found_by: 0,
     label_score: hit.score,
     geometry_score: geometry,
     ocr_confidence: t.ocr_confidence,
@@ -160,7 +165,8 @@ fn neighbor(t: &Segment, hit: &Hit, seat: Seat, geometry: f64) -> Candidate {
 /// under a `Total` column header scores highest, then the last column, where an invoice keeps
 /// its total.
 pub(crate) fn candidates(segments: &[Segment], hits: &[Vec<Hit>], field: Field) -> Vec<Candidate> {
-  let mut out = Vec::new();
+  let mut out: Vec<Candidate> = Vec::new();
+  let mut labels = 0usize;
   for (s, segment_hits) in segments.iter().zip(hits) {
     if matches!(field, Field::InvoiceDate | Field::DueDate) && has_terms_at_start(segment_hits) {
       continue;
@@ -169,6 +175,9 @@ pub(crate) fn candidates(segments: &[Segment], hits: &[Vec<Hit>], field: Field) 
       if hit.score < 0.6 {
         continue;
       }
+      // Whatever this label finds is numbered as its own.
+      labels += 1;
+      let already = out.len();
       if let Some(c) = same_line(segments, hit, s) {
         out.push(c);
       }
@@ -194,6 +203,9 @@ pub(crate) fn candidates(segments: &[Segment], hits: &[Vec<Hit>], field: Field) 
         }
       } else if let Some(&i) = to_right.first() {
         out.push(neighbor(&segments[i], hit, Seat::Right, 0.7));
+      }
+      for found in &mut out[already..] {
+        found.found_by = labels;
       }
     }
   }

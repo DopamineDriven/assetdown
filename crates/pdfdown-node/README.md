@@ -28,6 +28,10 @@ export declare function extractStructuredTextPerPage(
   buffer: Buffer
 ): Array<StructuredPageText>;
 export declare function layoutPerPage(buffer: Buffer): Array<PageLayout>;
+export declare function tablesPerPage(buffer: Buffer): Array<PageTables>; // the tables on each page: columns, heading cells, rows of cells
+export declare function tablesFromLayout(
+  pages: Array<PageLayout>
+): Array<PageTables>; // the same reading on pages from anywhere
 export declare function extractImagesPerPage(buffer: Buffer): Array<PageImage>;
 export declare function extractAnnotationsPerPage(
   buffer: Buffer
@@ -64,6 +68,12 @@ export declare function extractStructuredTextPerPageAsync(
 export declare function layoutPerPageAsync(
   buffer: Buffer
 ): Promise<Array<PageLayout>>;
+export declare function tablesPerPageAsync(
+  buffer: Buffer
+): Promise<Array<PageTables>>;
+export declare function tablesFromLayoutAsync(
+  pages: Array<PageLayout>
+): Promise<Array<PageTables>>;
 export declare function extractImagesPerPageAsync(
   buffer: Buffer
 ): Promise<Array<PageImage>>;
@@ -104,6 +114,7 @@ export declare class PdfDown {
   textPerPage(): Array<PageText>;
   structuredText(): Array<StructuredPageText>;
   layout(): Array<PageLayout>;
+  tables(): Array<PageTables>;
   imagesPerPage(): Array<PageImage>;
   imageCount(): number; // counted without decoding
   annotationsPerPage(): Array<PageAnnotation>;
@@ -115,6 +126,7 @@ export declare class PdfDown {
   textPerPageAsync(): Promise<Array<PageText>>;
   structuredTextAsync(): Promise<Array<StructuredPageText>>;
   layoutAsync(): Promise<Array<PageLayout>>;
+  tablesAsync(): Promise<Array<PageTables>>;
   imagesPerPageAsync(): Promise<Array<PageImage>>;
   imageCountAsync(): Promise<number>;
   annotationsPerPageAsync(): Promise<Array<PageAnnotation>>;
@@ -157,7 +169,67 @@ export interface PageLayout {
   words: Array<TextWord>;
   lines: Array<TextLine>;
   images: Array<PlacedImage>;
+  rulings?: Array<Ruling>; // the straight lines the page draws, across it and up it; every page returned here has the list (empty unless a PDF's own drawing fills it), and a page you build may leave it out
   warnings: Array<string>;
+}
+
+// A straight line a page draws: a rule of a table, a side of a box, the line under a heading.
+// One that runs across the page has y0 === y1, one that runs up it has x0 === x1, and the
+// lesser end comes first. Pieces that run on from each other are joined into one line.
+export interface Ruling {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+// ── Tables ──
+export interface PageTables {
+  page: number; // the page's number, as its layout gives it
+  tables: Array<Table>;
+}
+export interface Table {
+  x0: number; // the box its cells lie in, in the frame of the page's words
+  y0: number;
+  x1: number;
+  y1: number;
+  source: TableSource; // what its columns were found by
+  columns: Array<TableColumn>; // from the left
+  heading: Array<TableCell>; // one cell for each column; empty when the table has no heading row
+  rows: Array<Array<TableCell>>; // from the top, each with one cell for each column
+  continues?: TableLink; // the table this one carries on
+}
+export type TableSource = "Grid" | "Alignment"; // the lines the page draws up it, or how the cells of its lines stand over each other
+export interface TableColumn {
+  x0: number;
+  x1: number;
+  alignment: ColumnAlignment; // the edge its cells share
+  kind: ColumnKind; // "Number" where more than half of the cells that hold anything read as numbers
+}
+export type ColumnAlignment = "Left" | "Right" | "Center" | "Mixed";
+export type ColumnKind = "Text" | "Number";
+export interface TableCell {
+  text: string; // its words, a space between each two; "" for a cell with nothing in it
+  number?: TableNumber; // present when the text reads as a number
+  words: Array<number>; // indexes into PageLayout.words
+  spans: Array<CellSpan>; // the stretch of each line it takes its text from
+}
+export interface TableNumber {
+  value: number; // below nought for a leading or trailing minus, or brackets
+  currency?: string; // an ISO code the cell gives, or the one currency of the sign it gives
+  symbol?: string; // the currency sign as written
+  decimal: DecimalMark; // the mark the page's numbers put before their decimals
+}
+export type DecimalMark = "Point" | "Comma";
+export interface CellSpan {
+  line: number; // index into PageLayout.lines
+  start: number; // lines[line].text.slice(start, end) is the part
+  end: number;
+}
+export interface TableLink {
+  page: number; // the page's number
+  position: number; // the page's place in the array the tables came back in
+  table: number; // the table's place among that page's tables
 }
 
 export interface TextWord {
@@ -760,7 +832,11 @@ console.log(
 
 #### Invoices from pages
 
-`invoice()` on a `PdfDown`, `extractInvoice(buffer)`, and `invoiceFromLayout(pages)` on `PageLayout` pages from anywhere (your own `layoutWithOcr()` call included) run one engine over the first page and, for the totals, the last page. It knows no vendor and no template: a reviewed lexicon of label spellings in English, German, French and Spanish (`Invoice No`, `Rechnung Nr.`, `No de facture`, `Total Due`, `Rechnungsbetrag`, `Montant total`, tail and serial numbers, work orders) is matched on a normalised form that folds case, punctuation and OCR confusables, and a label's value is read from the rest of its line, the aligned line below, or the next column on the same baseline, through validators for dates, amounts and identifiers. Every field carries `text` (what was printed), `value` (normalised: dates as `YYYY-MM-DD`, amounts as numbers, identifiers verbatim minus the label and trailing punctuation), a `span` on its page and a `confidence` that combines the label match, the validator, the geometry and, for OCR words, their Tesseract confidence. A field under 0.3 is withheld and counted in a warning; `includeCandidates: true` lists every candidate per field in the warnings.
+`invoice()` on a `PdfDown`, `extractInvoice(buffer)`, and `invoiceFromLayout(pages)` on `PageLayout` pages from anywhere (your own `layoutWithOcr()` call included) run one engine over the first page and, for the totals, the last page. It knows no vendor and no template: a reviewed lexicon of label spellings in English, German, French and Spanish (`Invoice No`, `Rechnung Nr.`, `No de facture`, `Total Due`, `Rechnungsbetrag`, `Montant total`, tail and serial numbers, work orders) is matched on a normalised form that folds case, punctuation and OCR confusables, and a label's value is read from the rest of its line, the aligned line below, or the next column on the same baseline, through validators for dates, amounts and identifiers. Every field carries `text` (what was printed), `value` (normalised: dates as `YYYY-MM-DD`, amounts as numbers, identifiers verbatim minus the label and trailing punctuation), a `span` on its page and a `confidence` that combines the label match, the validator, the geometry and, for OCR words, their Tesseract confidence. A field under 0.3 is withheld and counted in a warning; `includeCandidates: true` lists every candidate per field in the warnings, the amounts each money field was chosen from included.
+
+`items` come from the tables of the pages read as the invoice (see Tables below). A table's rows are the invoice's lines when a column of their figures comes to an amount the invoice states: its subtotal, its total, or its total less the tax and freight stated apart. Rows that state a total themselves (`Subtotal`, `Total Parts`) are left out, and a tax or freight row is a line only where the lines need it to add up. Each item has its `amount`, its `description` (the column of words with the most letters), and a `quantity` and `unitPrice` where two other figures of the row multiply to the amount. A table whose lines come to nothing the invoice states gives no items, and a warning says so: lines are returned checked, or not at all. Where a second table also comes to the total (a summary by kind of charge, and the detail behind it), the first is returned and a warning names the page of the other; `tablesPerPage` has both.
+
+Freight (`Freight`, `Shipping`, `Postage`, and their like) fills `shippingCost` and counts toward the total. A page that says what it is payable in (`Payable in USD`) gives the currency where no amount does. A serial number that stands among the line items may be a part's: one that stands apart from them is returned before it, and where the only one is among the lines a warning says so.
 
 What this release reads: `invoiceId`, `invoiceDate`, `dueDate`, `purchaseOrder`, `workOrder`, one `aircraft` entry with the registration, serial and engine serial found, `vendorName` with its address, email and phone (the `From` block, else the largest non-title line in the top quarter of the page), `customerName` and `customerAddress` (`Bill To`, `Invoiced To`, `Sold To` …), `shippingAddress`, `remittanceAddress`, `currencyCode`, `subTotal`, `totalTax`, `invoiceTotal` and `amountDue`. Totals reconcile: the combination where subtotal plus tax (one line or several summed) equals the total within a cent or 1% wins and lifts each participant's confidence; an amount-due line stands in for a missing total; without a reconciliation the lowest `Total` on the page is the invoice total. A `Credit Memo` or `Credit Note` title in the top band, or a negative total, makes `documentType` `"CreditNote"` with the evidence in `creditSignals`; credit amounts are reported absolute. Currency, date order and decimal separator are read off the page first (an ISO code or an unambiguous glyph such as `€`; a day over 12; a token like `1.234,56`), then taken from the options, then defaulted; `$` alone is a glyph, never a code, and `currencySource` says which tier decided. Line items, multi-page continuation, page roles and bundle segmentation are later slices; `fields.items` is empty on the layout track.
 
@@ -1034,7 +1110,53 @@ const amounts = amountHeader
   : [];
 ```
 
+A page's `rulings` are the straight lines it draws: stroked lines, the sides of stroked boxes, and filled boxes no more than 3 points deep (how many a writer draws a rule), each as a line across the page or up it. Curves, slanted lines, filled blocks, and strokes broader than 3 points are left out, pieces within a point of each other are joined into one line, and nothing shorter than 3 points is kept. Clipping is not followed. They are in the same frame as the words.
+
 Runs in the same order of time as `extractTextPerPage` (single-digit milliseconds for a typical invoice page). For scanned pages use `extractLayoutWithOcrPerPage` from the OCR package, which fills the same shape from Tesseract word boxes: a page is OCR'd when its native text is under `minTextLength` or covers under 2% of a page that is mostly image or heavy with paths, native words stay on such a hybrid page, every page's coordinates share one frame (`contentRotation`), and raster orientation is settled by Tesseract's orientation detector before any blind retry. The OCR package README describes the cascade.
+
+### Tables
+
+`tablesPerPage` (and `tables()` on a `PdfDown`) reads the tables on each page from where its words stand and from the lines it draws. It knows nothing of what a table is about. `tablesFromLayout` does the same on pages from anywhere: `layoutWithOcr()` from the OCR package for a scan, another package's pages, or pages you built. Only `words`, `lines`, and `rulings` are read.
+
+```typescript
+import { readFileSync } from "node:fs";
+
+import { layoutPerPage, tablesPerPage } from "@d0paminedriven/pdfdown";
+
+const bytes = readFileSync("invoice.pdf");
+const layout = layoutPerPage(bytes);
+
+for (const [position, page] of tablesPerPage(bytes).entries()) {
+  for (const table of page.tables) {
+    console.log(
+      table.source,
+      table.heading.map((cell) => cell.text)
+    );
+    for (const row of table.rows) {
+      console.log(row.map((cell) => cell.number?.value ?? cell.text));
+    }
+    // Where a cell came from: its words, and the stretch of each line it is set on.
+    const cell = table.rows[0]?.[0];
+    const span = cell?.spans[0];
+    if (span) {
+      const line = layout[position]?.lines[span.line];
+      console.log(line?.text.slice(span.start, span.end)); // the cell's own text
+    }
+  }
+}
+```
+
+How a table is found:
+
+- **By its grid.** Lines the page draws up it that stand beside each other are the sides of columns, and the table is as wide as the lines drawn across them. A cell is the words of a line between two sides. Between two lines drawn across, the lines of text are one row where no more than one of them holds a number (a grid that rules off every row, whose cells may wrap); otherwise each line is a row. A box round a heading row alone is no grid, and the table under it is read by alignment.
+- **By alignment.** A line is cut into cells at gaps of 2.5 em or more. A table begins at a line of two cells or more and takes each line after it whose cells stand over its columns. A cell that runs up to the next one is cut where the table's columns part it. A line that fills one column carries on the row above (words under words, where the row holds a number; a number under an empty cell) when it lies within 1 em below it, and is otherwise a row with one cell. A line that lies across two columns, or more than 3 em below the last, ends the table. Two lines are a table when one holds a number; lines of words alone need three.
+- **The heading row** is the first row when it holds no number and the rows under it have a column of numbers. A heading whose words stand too close to be cut is fitted to the columns under it, word by word.
+- **A column** is `Number` when more than half of its cells that hold anything read as numbers, and says the edge its cells share: whichever of their right edges, left edges, and middles lie closest together, within 0.6 em (`Mixed` when none do). Cells all as wide as each other, to within 0.2 em at both edges, are `Right` in a column of numbers and `Left` in a column of words.
+- **`continues`** links a table to the nearest table before it, on its page or on the page before, with as many columns, each under the one in its place and under no other: a table carried over a page break, or cut by a line of prose.
+
+A cell that reads as a number is parsed once: `(307.45)`, `-12.50` and `40.00-` are below nought, `$7.25` keeps its sign, and `USD 5.00` or `€9.00` name their currency. Dates and percentages are text.
+
+Not read as tables: cells that span rows, tables set sideways within an upright page, and tables nested in tables. A heading set on two lines gives its second line as a row.
 
 ### Rendering pages
 

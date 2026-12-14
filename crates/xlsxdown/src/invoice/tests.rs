@@ -1,6 +1,6 @@
 use contentdown::PageLayout;
 use contentdown::invoice::{
-  FieldSpan, InvoiceDocumentType, InvoiceResult, document_confidence, read_pages,
+  FieldSpan, InvoiceDocumentType, InvoiceResult, document_confidence, read_pages_by_labels,
 };
 
 use crate::testing::Holds::{
@@ -16,7 +16,7 @@ fn read_from_labels(book: &Workbook) -> InvoiceResult {
     .into_iter()
     .map(|layout| layout.page)
     .collect();
-  read_pages(&pages, None).result
+  read_pages_by_labels(&pages, None).result
 }
 
 /// Each item as its description, how many, the price of each, and its amount.

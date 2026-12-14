@@ -18,6 +18,7 @@ use pdfdown::images::page_path_op_count;
 use pdfdown::images::{page_has_form_xobjects, page_has_image_xobjects};
 use pdfdown::layout::{
   Lie, NativeLayout, PageGeometry, Placement, native_layout, page_geometry, page_layout, turn_box,
+  turn_rulings,
 };
 #[cfg(feature = "render")]
 use pdfdown::render;
@@ -313,12 +314,15 @@ fn dominant_rotation(per_image: &[(u32, f64)]) -> u32 {
     .unwrap_or(0)
 }
 
-/// Express every word and image placement in the page frame turned `degrees` clockwise.
-/// Baselines follow the turned box's bottom edge: a turned frame has no font baseline to keep.
-fn turn_layout(words: &mut [Word], images: &mut [PlacedImage], degrees: u32, bbox: [f64; 4]) {
+/// Express every word, and every image placement and ruling of `page`, in the page frame
+/// turned `degrees` clockwise. Baselines follow the turned box's bottom edge: a turned frame
+/// has no font baseline to keep.
+fn turn_layout(words: &mut [Word], page: &mut PageLayout, degrees: u32, bbox: [f64; 4]) {
   if degrees == 0 {
     return;
   }
+  turn_rulings(&mut page.rulings, degrees, bbox);
+  let images = &mut page.images;
   for w in words.iter_mut() {
     let b = turn_box([w.x0, w.y0, w.x1, w.y1], degrees, bbox);
     w.x0 = b[0];
@@ -894,12 +898,7 @@ pub fn extract_layout_with_ocr(
         rendered_already = true;
         if !words.is_empty() {
           warnings.extend(forced_warnings);
-          turn_layout(
-            &mut words,
-            &mut page.layout.images,
-            forced_rotation,
-            geo.bbox,
-          );
+          turn_layout(&mut words, &mut page.layout, forced_rotation, geo.bbox);
           let mut out = finish_ocr_layout(
             page.layout,
             words,
@@ -1019,7 +1018,7 @@ pub fn extract_layout_with_ocr(
       }
     }
     let mut merged = merged;
-    turn_layout(&mut merged, &mut native.images, rotation, geo.bbox);
+    turn_layout(&mut merged, &mut native, rotation, geo.bbox);
     let mut out = finish_ocr_layout(native, merged, &fonts, source, rotation);
     out.warnings.extend(warnings);
     out

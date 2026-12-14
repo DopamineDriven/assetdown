@@ -123,6 +123,7 @@ pub(crate) fn page_of(read: Upright, number: u32, size: (f64, f64)) -> PageLayou
     words,
     lines,
     images: Vec::new(),
+    rulings: Vec::new(),
     warnings,
   }
 }

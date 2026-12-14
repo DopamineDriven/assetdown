@@ -96,7 +96,7 @@ fn image_text(img: &DynamicImage, lang: &str, ppi: i32) -> (String, f32) {
   let (w, h) = rgb.dimensions();
   let pixels = rgb.as_raw();
 
-  let tess = tesseract_rs::TesseractAPI::new();
+  let tess = crate::engine::tesseract();
   if tess.init(datapath, lang).is_err()
     || tess
       .set_image(pixels, w as i32, h as i32, 3, (w * 3) as i32)
@@ -353,7 +353,7 @@ pub(crate) fn words_cut(
   let (w, h) = rgb.dimensions();
   let pixels = rgb.as_raw();
 
-  let tess = tesseract_rs::TesseractAPI::new();
+  let tess = crate::engine::tesseract();
   if tess.init(datapath, lang).is_err()
     || tess
       .set_image(pixels, w as i32, h as i32, 3, (w * 3) as i32)

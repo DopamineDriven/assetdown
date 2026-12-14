@@ -2,12 +2,16 @@
 //! the graphics state stack (`q`/`Q`, `cm`), the text object (`BT`/`ET`, `Tm`,
 //! `Td`, `TD`, `T*`, `TL`), text state (`Tf`, `Tc`, `Tw`, `Tz`, `Ts`, `Tr`),
 //! the show operators (`Tj`, `TJ`, `'`, `"`) and `Do` for form and image
-//! XObjects (ISO 32000-1 §8.4, §9.3, §9.4).
+//! XObjects (ISO 32000-1 §8.4, §9.3, §9.4). It also follows the path operators (`m`, `l`,
+//! `c`, `v`, `y`, `h`, `re`, and the operators that paint a path) and the line width (`w`),
+//! for the straight lines a page draws (§8.5).
 
 use super::Placement;
 use super::fonts::{FontInfo, WidthSource, load_font};
+use super::paths::Path;
 use contentdown::FontMeta;
 use contentdown::PlacedImage;
+use contentdown::Ruling;
 use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::HashMap;
@@ -68,6 +72,12 @@ impl Matrix {
       self.a * x + self.c * y + self.e,
       self.b * x + self.d * y + self.f,
     )
+  }
+
+  /// How much larger a line's breadth is on the page than in the space it is drawn in: the
+  /// square root of how much the matrix grows an area.
+  pub fn scale(self) -> f64 {
+    (self.a * self.d - self.b * self.c).abs().sqrt()
   }
 
   /// Length of the transformed unit vertical vector: the effective vertical scale.
@@ -206,6 +216,8 @@ struct GState {
   hscale: f64,
   leading: f64,
   rise: f64,
+  /// The breadth of a stroked line, in the space it is drawn in.
+  line_width: f64,
 }
 
 impl GState {
@@ -219,6 +231,7 @@ impl GState {
       hscale: 1.0,
       leading: 0.0,
       rise: 0.0,
+      line_width: 1.0,
     }
   }
 }
@@ -231,6 +244,9 @@ pub(crate) struct Interpreter<'a> {
   pub images: Vec<PlacedImage>,
   /// How each of `images` was painted, in the same order.
   pub placements: Vec<Placement>,
+  /// The pieces of the straight lines painted, across the page and up it, in user space and
+  /// in the order they were painted. They are not joined yet.
+  pub rulings: Vec<Ruling>,
   pub warnings: Vec<String>,
   tm: Matrix,
   tlm: Matrix,
@@ -255,6 +271,7 @@ impl<'a> Interpreter<'a> {
       glyphs: Vec::new(),
       images: Vec::new(),
       placements: Vec::new(),
+      rulings: Vec::new(),
       warnings: Vec::new(),
       tm: Matrix::IDENTITY,
       tlm: Matrix::IDENTITY,
@@ -318,6 +335,14 @@ impl<'a> Interpreter<'a> {
     };
     let mut gs = GState::new(ctm);
     let mut stack: Vec<GState> = Vec::new();
+    // A path belongs to the stream that builds it, and is gone once it is painted or ended.
+    let mut path = Path::default();
+    // The point two operands give, at `from`, placed through the matrix now in force.
+    let point = |o: &[Object], from: usize, ctm: Matrix| {
+      let x = o.get(from).and_then(number)?;
+      let y = o.get(from + 1).and_then(number)?;
+      Some(ctm.apply(x, y))
+    };
 
     for op in &ops {
       let o = &op.operands;
@@ -418,6 +443,54 @@ impl<'a> Interpreter<'a> {
           if let Some(Object::Name(n)) = o.first() {
             self.do_xobject(n, resources, &gs, depth);
           }
+        }
+        "w" => gs.line_width = o.first().and_then(number).unwrap_or(gs.line_width),
+        "m" => {
+          if let Some(to) = point(o, 0, gs.ctm) {
+            path.move_to(to);
+          }
+        }
+        "l" => {
+          if let Some(to) = point(o, 0, gs.ctm) {
+            path.line_to(to);
+          }
+        }
+        // A curve's last two operands are where it ends.
+        "c" => {
+          if let Some(to) = point(o, 4, gs.ctm) {
+            path.curve_to(to);
+          }
+        }
+        "v" | "y" => {
+          if let Some(to) = point(o, 2, gs.ctm) {
+            path.curve_to(to);
+          }
+        }
+        "h" => path.close(),
+        "re" => {
+          if let (Some((x, y)), Some(w), Some(h)) = (
+            o.first().and_then(number).zip(o.get(1).and_then(number)),
+            o.get(2).and_then(number),
+            o.get(3).and_then(number),
+          ) {
+            path.move_to(gs.ctm.apply(x, y));
+            path.line_to(gs.ctm.apply(x + w, y));
+            path.line_to(gs.ctm.apply(x + w, y + h));
+            path.line_to(gs.ctm.apply(x, y + h));
+            path.close();
+          }
+        }
+        paint @ ("S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n") => {
+          if matches!(paint, "s" | "b" | "b*") {
+            path.close();
+          }
+          if matches!(paint, "f" | "F" | "f*" | "B" | "B*" | "b" | "b*") {
+            path.fill(&mut self.rulings);
+          }
+          if matches!(paint, "S" | "s" | "B" | "B*" | "b" | "b*") {
+            path.stroke(gs.line_width * gs.ctm.scale(), &mut self.rulings);
+          }
+          path.clear();
         }
         _ => {}
       }

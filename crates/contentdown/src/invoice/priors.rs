@@ -47,15 +47,26 @@ fn label_language_order(hits: &[Vec<Hit>]) -> Order {
   }
 }
 
+/// Words of paying and of prices. A code that follows `in` on a line with one of them is what
+/// the page is payable in (`Payable in USD`, `All amounts are in EUR`, `Pagadero en MXN`).
+const PAYING: [&str; 20] = [
+  "payable", "payment", "payments", "pay", "remit", "amount", "amounts", "price", "prices",
+  "priced", "invoiced", "billed", "charges", "pagadero", "pagar", "precios", "payer", "prix",
+  "zahlbar", "preise",
+];
+
 /// A currency the page states: an ISO code beside an amount, in parentheses, on a totals label
 /// or in a `Currency` label; else an unambiguous glyph on or beside an amount, where "beside"
 /// includes a glyph standing in a column of its own on an amount's line (`US$ | 400.00`); else a
 /// code standing in a column of its own right beside an amount written as money
-/// (`USD | 400.00`). That last is taken only when nothing else says, and only right beside the
-/// amount, because many a three-letter abbreviation spells a currency's code.
+/// (`USD | 400.00`); else a code the page says it is payable in (`Payable in USD`). The last
+/// two are taken only when nothing before them says: the one only right beside the amount,
+/// the other only after `in` on a line that speaks of paying or of prices, because many a
+/// three-letter abbreviation spells a currency's code.
 fn page_currency(segments: &[Segment], hits: &[Vec<Hit>], separator: Separator) -> Option<String> {
   let mut glyph_code: Option<String> = None;
   let mut column_code: Option<String> = None;
+  let mut payable_in: Option<String> = None;
   // Whether the segment nearest `s` on its line, to either side, is one amount written as money.
   let beside_money = |s: &Segment| {
     let on_line =
@@ -111,6 +122,18 @@ fn page_currency(segments: &[Segment], hits: &[Vec<Hit>], separator: Separator) 
         if column_code.is_none() && n == 1 && beside_money(s) {
           column_code = Some(code.to_string());
         }
+        let word = |j: usize| {
+          s.tokens[j]
+            .trim_matches(|c: char| !c.is_alphabetic())
+            .to_lowercase()
+        };
+        if payable_in.is_none()
+          && i >= 1
+          && matches!(word(i - 1).as_str(), "in" | "en")
+          && (0..i - 1).any(|j| PAYING.contains(&word(j).as_str()))
+        {
+          payable_in = Some(code.to_string());
+        }
       }
       if glyph_code.is_none() {
         if let Some(amount) = parse_amount(token, separator) {
@@ -128,7 +151,7 @@ fn page_currency(segments: &[Segment], hits: &[Vec<Hit>], separator: Separator) 
       }
     }
   }
-  glyph_code.or(column_code)
+  glyph_code.or(column_code).or(payable_in)
 }
 
 /// Priors for a document from its first page's segments and the caller's options.

@@ -61,6 +61,20 @@ pub(crate) fn tessdata_prefix() -> Option<&'static str> {
     .as_deref()
 }
 
+/// The file that keeps nothing of what is written to it.
+const NOWHERE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };
+
+/// A Tesseract that keeps its remarks to itself. Tesseract writes what it has to say about a
+/// picture (`Invalid resolution 0 dpi`, `Too few characters`) and about its language data to
+/// the stderr of the process it runs in, unless it is told a file to write them to: it is
+/// told the one that keeps nothing. What goes wrong is said by what the reading functions
+/// return, and a library writes nothing to its host's stderr.
+pub(crate) fn tesseract() -> tesseract_rs::TesseractAPI {
+  let tess = tesseract_rs::TesseractAPI::new();
+  let _ = tess.set_variable("debug_file", NOWHERE);
+  tess
+}
+
 /// Whether Tesseract starts here with this language, which may be several joined with `+`.
 /// The reading functions give no words when it does not, and a page with no words looks the
 /// same as a blank one; this is how the two are told apart. A language that has started once
@@ -74,7 +88,7 @@ pub fn ready(lang: &str) -> Result<(), String> {
   if started.lock().is_ok_and(|known| known.contains(lang)) {
     return Ok(());
   }
-  let tess = tesseract_rs::TesseractAPI::new();
+  let tess = tesseract();
   if tess.init(tessdata_prefix().unwrap_or(""), lang).is_err() {
     return Err(format!(
       "Tesseract has no data here for the language `{lang}`"

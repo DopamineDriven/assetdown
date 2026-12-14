@@ -49,6 +49,12 @@ interface OnAPage {
     ...args: BindingArgs<"pdfImageCount">
   ): BindingRT<"pdfImageCount">;
   pdfMetadata(...args: BindingArgs<"pdfMetadata">): BindingRT<"pdfMetadata">;
+  tablesFromLayout(
+    ...args: BindingArgs<"tablesFromLayout">
+  ): BindingRT<"tablesFromLayout">;
+  tablesPerPage(
+    ...args: BindingArgs<"tablesPerPage">
+  ): BindingRT<"tablesPerPage">;
 }
 
 function onAPage(verbs: OnAPage) {
@@ -190,6 +196,20 @@ function answer(verbs: OnAPage, call: Wire.PageToWorker.Call) {
         id,
         verb: call.verb,
         value: verbs.pdfMetadata(...call.args)
+      } as const;
+    case "tablesFromLayout":
+      return {
+        type: "answer",
+        id,
+        verb: call.verb,
+        value: verbs.tablesFromLayout(...call.args)
+      } as const;
+    case "tablesPerPage":
+      return {
+        type: "answer",
+        id,
+        verb: call.verb,
+        value: verbs.tablesPerPage(...call.args)
       } as const;
   }
 }

@@ -384,6 +384,7 @@ impl Flow<'_> {
       words,
       lines,
       images: std::mem::take(&mut self.images),
+      rulings: Vec::new(),
       warnings,
     }
   }

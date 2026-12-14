@@ -32,7 +32,11 @@ import {
   pdfImageCount,
   pdfImageCountAsync,
   pdfMetadata,
-  pdfMetadataAsync
+  pdfMetadataAsync,
+  tablesFromLayout,
+  tablesFromLayoutAsync,
+  tablesPerPage,
+  tablesPerPageAsync
 } from "@/index.js";
 import type { PaperSize } from "@/index.js";
 
@@ -103,6 +107,29 @@ class PdfTest extends WorkupService {
 }
 
 const t = new PdfTest();
+
+/** Text shown at a place on the page, in Helvetica of ten points. */
+const shown = (x: number, y: number, text: string) =>
+  `BT /F1 10 Tf 1 0 0 1 ${x} ${y} Tm (${text}) Tj ET `;
+
+/** A table of three columns: what was done, the hours it took, and what it came to. */
+const hoursTable = [
+  [700, "Work", "Hours", "Amount"],
+  [680, "Inspect brake", "2.00", "190.00"],
+  [666, "Fit tire", "1.50", "142.50"]
+]
+  .map(
+    ([y, work, hours, amount]) =>
+      shown(60, Number(y), String(work)) +
+      shown(300, Number(y), String(hours)) +
+      shown(450, Number(y), String(amount))
+  )
+  .join("");
+
+/** The lines of a grid round that table: four up the page and three across it. */
+const hoursGrid =
+  [50, 290, 440, 520].map((x) => `${x} 655 m ${x} 715 l S `).join("") +
+  [715, 695, 655].map((y) => `50 ${y} m 520 ${y} l S `).join("");
 const invoice = t.getFixtureBuff(
   "invoices/wordpress-pdf-invoice-plugin-sample"
 );
@@ -801,4 +828,155 @@ describe("invoice", () => {
     assert.deepEqual(await held.invoiceAsync(), expected);
     assert.deepEqual(await extractInvoiceAsync(facturx), expected);
   });
+});
+
+describe("tables", () => {
+  const plain = t.pdfOf(hoursTable, 0);
+  const ruled = t.pdfOf(hoursTable + hoursGrid, 0);
+
+  it("should read a table from how its cells stand over each other", {}, () => {
+    const page = t.at(tablesPerPage(plain), 0);
+    assert.equal(page.page, 1);
+    const table = t.at(page.tables, 0);
+    assert.equal(page.tables.length, 1);
+    assert.equal(table.source, "Alignment");
+    assert.deepEqual(
+      table.heading.map((cell) => cell.text),
+      ["Work", "Hours", "Amount"]
+    );
+    assert.deepEqual(
+      table.rows.map((row) => row.map((cell) => cell.text)),
+      [
+        ["Inspect brake", "2.00", "190.00"],
+        ["Fit tire", "1.50", "142.50"]
+      ]
+    );
+    assert.deepEqual(
+      table.columns.map((column) => column.kind),
+      ["Text", "Number", "Number"]
+    );
+    const amount = t.at(t.at(table.rows, 1), 2);
+    assert.deepEqual(amount.number, { value: 142.5, decimal: "Point" });
+    assert.equal(t.at(t.at(table.rows, 0), 0).number, undefined);
+    assert.equal(table.continues, undefined);
+  });
+  it(
+    "should say which words and which stretch of which line a cell is",
+    {},
+    () => {
+      const layout = t.at(layoutPerPage(plain), 0);
+      const table = t.at(t.at(tablesPerPage(plain), 0).tables, 0);
+      for (const cell of [...table.heading, ...table.rows.flat()]) {
+        assert.equal(
+          cell.words.map((index) => t.at(layout.words, index).text).join(" "),
+          cell.text
+        );
+        const span = t.at(cell.spans, 0);
+        assert.equal(
+          t.at(layout.lines, span.line).text.slice(span.start, span.end),
+          cell.text
+        );
+      }
+    }
+  );
+  it(
+    "should give the lines a page draws, and read its columns between them",
+    {},
+    () => {
+      assert.deepEqual(t.at(layoutPerPage(plain), 0).rulings, []);
+      const rulings = t.at(layoutPerPage(ruled), 0).rulings ?? [];
+      // Those that run across the page first, from the top down, and then those that run up it.
+      assert.deepEqual(rulings, [
+        { x0: 50, y0: 715, x1: 520, y1: 715 },
+        { x0: 50, y0: 695, x1: 520, y1: 695 },
+        { x0: 50, y0: 655, x1: 520, y1: 655 },
+        { x0: 50, y0: 655, x1: 50, y1: 715 },
+        { x0: 290, y0: 655, x1: 290, y1: 715 },
+        { x0: 440, y0: 655, x1: 440, y1: 715 },
+        { x0: 520, y0: 655, x1: 520, y1: 715 }
+      ]);
+      const table = t.at(t.at(tablesPerPage(ruled), 0).tables, 0);
+      assert.equal(table.source, "Grid");
+      assert.deepEqual(
+        table.columns.map((column) => [column.x0, column.x1]),
+        [
+          [50, 290],
+          [290, 440],
+          [440, 520]
+        ]
+      );
+      assert.deepEqual(
+        [table.x0, table.y0, table.x1, table.y1],
+        [50, 655, 520, 715]
+      );
+      assert.deepEqual(
+        table.heading.map((cell) => cell.text),
+        ["Work", "Hours", "Amount"]
+      );
+      assert.equal(table.rows.length, 2);
+    }
+  );
+  it(
+    "should read the tables of pages a caller supplies, with or without their rulings",
+    {},
+    async () => {
+      const pages = layoutPerPage(ruled);
+      const fromPages = tablesFromLayout(pages);
+      assert.deepEqual(fromPages, tablesPerPage(ruled));
+      assert.deepEqual(await tablesFromLayoutAsync(pages), fromPages);
+      // A page made before pages had rulings, or by hand: the same words, read by alignment.
+      const bare = pages.map((page) => {
+        const { rulings, ...rest } = page;
+        assert.equal(rulings?.length, 7);
+        return rest;
+      });
+      assert.equal(
+        t.at(t.at(tablesFromLayout(bare), 0).tables, 0).source,
+        "Alignment"
+      );
+      assert.equal(invoiceFromLayout(bare).source, "Native");
+    }
+  );
+  it("the class, async and free-function forms should agree", {}, async () => {
+    const expected = tablesPerPage(ruled);
+    const held = new PdfDown(ruled);
+    assert.deepEqual(held.tables(), expected);
+    assert.deepEqual(await held.tablesAsync(), expected);
+    assert.deepEqual(await tablesPerPageAsync(ruled), expected);
+  });
+  it(
+    "should give an invoice the lines of a table that come to its total as its items",
+    {},
+    () => {
+      const made = t.pdfOf(
+        shown(60, 760, "Invoice No: A-10045") +
+          hoursTable +
+          shown(380, 300, "Total: 332.50"),
+        0
+      );
+      const result = extractInvoice(made);
+      assert.equal(result.fields.invoiceTotal?.value, 332.5);
+      assert.deepEqual(
+        result.fields.items?.map((item) => [
+          item.description?.value,
+          item.amount?.value
+        ]),
+        [
+          ["Inspect brake", 190],
+          ["Fit tire", 142.5]
+        ]
+      );
+      // A total the lines do not come to: no items, and a warning that says why.
+      const off = extractInvoice(
+        t.pdfOf(
+          shown(60, 760, "Invoice No: A-10045") +
+            hoursTable +
+            shown(380, 300, "Total: 400.00"),
+          0
+        )
+      );
+      assert.deepEqual(off.fields.items, []);
+      assert.ok(off.warnings.some((w) => w.startsWith("no line items")));
+    }
+  );
 });

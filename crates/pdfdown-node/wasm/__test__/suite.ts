@@ -55,7 +55,11 @@ export function wasmSuite(
     pdfImageCount,
     pdfImageCountAsync,
     pdfMetadata,
-    pdfMetadataAsync
+    pdfMetadataAsync,
+    tablesFromLayout,
+    tablesFromLayoutAsync,
+    tablesPerPage,
+    tablesPerPageAsync
   } = binding;
   const fixtures = new WorkupService();
   const notPdf = Buffer.from("not a pdf at all");
@@ -162,6 +166,12 @@ export function wasmSuite(
         await invoiceFromLayoutAsync(pages),
         invoiceFromLayout(pages)
       );
+      // The tables of a PDF, and the same from pages a caller already has.
+      const tables = tablesPerPage(invoice);
+      assert.ok(tables.some((page) => page.tables.length > 0));
+      assert.deepEqual(await tablesPerPageAsync(invoice), tables);
+      assert.deepEqual(tablesFromLayout(pages), tables);
+      assert.deepEqual(await tablesFromLayoutAsync(pages), tables);
       assert.deepEqual(
         await extractFormFieldsPerPageAsync(form),
         extractFormFieldsPerPage(form)

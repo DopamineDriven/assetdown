@@ -246,7 +246,9 @@ pub enum DateOrder {
 /// `includeLayout` is reserved.
 #[derive(Debug, Clone, Default)]
 pub struct InvoiceOptions {
-  /// Label lexicons to enable; default `["en"]`.
+  /// The languages to prefer where two readings of a field tie; default `["en"]`. The labels
+  /// of every language the reader knows (mainly `en`, `es`, `fr`, and `de`) are read whatever
+  /// this says.
   pub languages: Option<Vec<String>>,
   /// ISO 4217 hint when the page shows only symbols.
   pub currency: Option<String>,

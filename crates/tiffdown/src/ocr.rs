@@ -44,6 +44,7 @@ fn unread(page: &Page, error: &TiffError) -> PageLayout {
     words: Vec::new(),
     lines: Vec::new(),
     images: Vec::new(),
+    rulings: Vec::new(),
     warnings,
   }
 }

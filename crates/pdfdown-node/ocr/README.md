@@ -349,7 +349,7 @@ A `pdfiumPath` passed after that first look is ignored, so pass it on your first
 
 ## Invoices from scans
 
-`invoice()` and `invoiceAsync()` read the header fields of a PDF from its pages (see the base README's "Invoices from pages" section). In this package they run the OCR cascade with default options on the **first and the last page only**, the two pages the header track reads, so a long scan does not cost a whole-document OCR; `source` then reports `Ocr`, `Rendered` or `Mixed` and every OCR'd field's confidence is scaled by its words' Tesseract confidence. For other OCR options, call `layoutWithOcr(opts)` yourself and hand the pages to `invoiceFromLayout(pages)`.
+`invoice()` and `invoiceAsync()` read the header fields of a PDF from its pages (see the base README's "Invoices from pages" section). In this package they run the OCR cascade with default options on the **first and the last page only**, the two pages the header track reads, so a long scan does not cost a whole-document OCR; `source` then reports `Ocr`, `Rendered` or `Mixed` and every OCR'd field's confidence is scaled by its words' Tesseract confidence. For other OCR options, call `layoutWithOcr(opts)` yourself and hand the pages to `invoiceFromLayout(pages)`. The tables of a scan are read the same way: `tablesFromLayout(layoutWithOcr(opts))`. A recognized page has no ruling lines, so its tables are found by how its words line up.
 
 ## How it works
 
@@ -359,7 +359,7 @@ A `pdfiumPath` passed after that first look is ignored, so pass it on your first
 
 3. **Parallelism:** OCR runs on a dedicated capped Rayon thread pool (default 4 threads, configurable via `maxThreads`) to prevent CPU oversubscription. Text extraction, image extraction, annotation extraction and form extraction run concurrently via `rayon::join` when using `documentOcr` / `documentOcrAsync`. The package entry point also sets `OMP_THREAD_LIMIT=1` before the native module loads, because libtesseract otherwise starts one OpenMP thread per core inside every recognise call and the workers thrash each other (measured on a 12-core machine over nine scanned pages: 13.7 s with the limit, 196 s without it). Parallelism therefore comes from `maxThreads`, not from OpenMP; set `OMP_THREAD_LIMIT` or `OMP_NUM_THREADS` yourself before importing the package to override this.
 
-4. **Tessdata discovery:** On first OCR invocation, the tessdata path is resolved once and cached in a `OnceLock`. The `TESSDATA_PREFIX` environment variable is checked first; if unset, `tesseract --list-langs` is executed and its output is parsed to extract the path. No environment variables are mutated -- the path is passed directly to Tesseract's init function.
+4. **Tessdata discovery:** On first OCR invocation, the tessdata path is resolved once and cached in a `OnceLock`. The `TESSDATA_PREFIX` environment variable is checked first; if unset, `tesseract --list-langs` is executed and its output is parsed to extract the path. No environment variables are mutated -- the path is passed directly to Tesseract's init function. Tesseract's own remarks about a picture or its language data (`Invalid resolution 0 dpi`, `Too few characters`) are sent to the null device and never reach the host's stderr: what goes wrong is reported by what a call returns.
 
 ## Supported platforms
 

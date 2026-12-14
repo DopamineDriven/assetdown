@@ -38,6 +38,7 @@ fn page(words: &[(f64, f64, f64, f64, &str)], images: &[(f64, f64, f64, f64)]) -
         y1,
       })
       .collect(),
+    rulings: Vec::new(),
     warnings: Vec::new(),
   }
 }

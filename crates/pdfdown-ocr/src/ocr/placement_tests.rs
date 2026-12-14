@@ -67,6 +67,15 @@ fn document_of(
   pages: &[(&image::GrayImage, [i64; 6], i64)],
   media: [i64; 2],
 ) -> (Document, Vec<u8>) {
+  document_drawn_on(pages, media, &[])
+}
+
+/// [`document_of`], with these operations drawn on every page after its picture.
+fn document_drawn_on(
+  pages: &[(&image::GrayImage, [i64; 6], i64)],
+  media: [i64; 2],
+  drawn: &[Operation],
+) -> (Document, Vec<u8>) {
   let mut doc = Document::with_version("1.7");
   let pages_id = doc.new_object_id();
   let mut kids = Vec::new();
@@ -79,14 +88,14 @@ fn document_of(
       },
       picture.as_raw().clone(),
     ));
-    let content = Content {
-      operations: vec![
-        Operation::new("q", vec![]),
-        Operation::new("cm", matrix.iter().map(|value| (*value).into()).collect()),
-        Operation::new("Do", vec!["Im0".into()]),
-        Operation::new("Q", vec![]),
-      ],
-    };
+    let mut operations = vec![
+      Operation::new("q", vec![]),
+      Operation::new("cm", matrix.iter().map(|value| (*value).into()).collect()),
+      Operation::new("Do", vec!["Im0".into()]),
+      Operation::new("Q", vec![]),
+    ];
+    operations.extend(drawn.iter().cloned());
+    let content = Content { operations };
     let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
     let page_id = doc.add_object(dictionary! {
       "Type" => "Page", "Parent" => Object::Reference(pages_id),
@@ -121,6 +130,41 @@ fn read_page_of(picture: &image::GrayImage, matrix: [i64; 6], rotate: i64) -> Pa
   let page = layout.remove(0);
   assert_eq!(page.source, TextSource::Ocr);
   page
+}
+
+#[test]
+fn a_page_read_from_its_picture_keeps_the_lines_it_draws_in_the_frame_it_reads_in() {
+  let picture = plain();
+  // A rule drawn over the picture, 40 up the page, from 50 across it to 300.
+  let rule = [
+    Operation::new("m", vec![50.into(), 40.into()]),
+    Operation::new("l", vec![300.into(), 40.into()]),
+    Operation::new("S", vec![]),
+  ];
+  let read = |matrix: [i64; 6], rotate: i64| {
+    let (doc, bytes) = document_drawn_on(&[(&picture, matrix, rotate)], [350, 320], &rule);
+    extract_layout_with_ocr(&doc, &bytes, "eng", 1, 1, 150, Rendering::Never, None).remove(0)
+  };
+  let as_kept = read([350, 0, 0, 320, 0, 0], 0);
+  assert_eq!(
+    (as_kept.source, as_kept.content_rotation),
+    (TextSource::Ocr, 0)
+  );
+  assert_eq!(
+    as_kept.rulings,
+    [contentdown::Ruling::across(40.0, 50.0, 300.0)]
+  );
+  // The picture painted a half turn round: the page reads a half turn round, and its rule is
+  // given there with its words, 40 down from the top of a page 320 high and 350 across.
+  let turned = read([-350, 0, 0, -320, 350, 320], 180);
+  assert_eq!(
+    (turned.source, turned.content_rotation),
+    (TextSource::Ocr, 180)
+  );
+  assert_eq!(
+    turned.rulings,
+    [contentdown::Ruling::across(280.0, 50.0, 300.0)]
+  );
 }
 
 /// How many times a page holds a word.
@@ -298,6 +342,7 @@ fn only_a_page_read_well_from_its_pictures_hands_its_turn_on() {
     words: vec![word(confidence); words],
     lines: Vec::new(),
     images: Vec::new(),
+    rulings: Vec::new(),
     warnings: Vec::new(),
   };
   assert_eq!(turn_to_hand_on(&page(TextSource::Ocr, 270, 40, 0.93)), 270);

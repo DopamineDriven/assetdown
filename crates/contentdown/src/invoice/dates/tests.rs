@@ -151,3 +151,46 @@ fn only_a_day_a_month_could_be_thought_to_have_is_taken_for_its_last() {
   assert_eq!(last("A-10045"), None);
   assert_eq!(last(""), None);
 }
+
+#[test]
+fn a_month_by_name_between_dots_or_strokes_a_timestamp_and_a_weekday_before_the_date() {
+  let date = |text: &str| iso(text, Order::Mdy).map(|(date, _)| date);
+  // The month by name, set off by whatever sets off the numbers.
+  assert_eq!(date("05.Sep.2031").as_deref(), Some("2031-09-05"));
+  assert_eq!(date("05/Sep/2031").as_deref(), Some("2031-09-05"));
+  assert_eq!(date("5.September.31").as_deref(), Some("2031-09-05"));
+  // A moment: the day it falls on, as the text gives it, whatever zone it names.
+  assert_eq!(date("2031-09-05T10:00:00").as_deref(), Some("2031-09-05"));
+  assert_eq!(
+    date("2031-09-05T23:59:59.123Z").as_deref(),
+    Some("2031-09-05")
+  );
+  assert_eq!(
+    date("2031-09-05T10:00:00+02:00").as_deref(),
+    Some("2031-09-05")
+  );
+  // The day of the week said first.
+  assert_eq!(
+    date("Friday 05 September 2031").as_deref(),
+    Some("2031-09-05")
+  );
+  assert_eq!(date("Fri, 5 Sep 2031").as_deref(), Some("2031-09-05"));
+  assert_eq!(
+    date("Friday, September 5, 2031").as_deref(),
+    Some("2031-09-05")
+  );
+  assert_eq!(date("Fri 05/09/2031").as_deref(), Some("2031-05-09"));
+
+  // What only looks like one of these.
+  assert_eq!(date("05.Sip.2031"), None, "no such month");
+  assert_eq!(date("2031-09-05Tuesday"), None);
+  assert_eq!(date("2031-13-05T10:00:00"), None, "no such month");
+  assert_eq!(date("Friday"), None);
+  assert_eq!(date("Friday the fifth"), None);
+  assert_eq!(date("Sunday best 2031"), None);
+  assert_eq!(
+    date("T 05/09/2031"),
+    None,
+    "a letter is not a day of the week"
+  );
+}

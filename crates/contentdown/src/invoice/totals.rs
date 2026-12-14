@@ -1,9 +1,16 @@
-//! Totals: the subtotal, tax, total and amount-due candidates reconciled into one story. The
-//! combination where `subTotal + tax ≈ invoiceTotal` wins and lifts every participant; without
-//! one, the lowest `Total` on the page is the invoice total. Noughts that add up to nought are no
-//! such combination, and a total of nought gives way to any that is not: a blank totals block
-//! says nothing about the amount printed beside it. Amounts are reported absolute; a negative
-//! total is flagged for the credit decision.
+//! Totals: the subtotal, tax, freight, total and amount-due candidates reconciled into one
+//! story. The combination where `subTotal + tax + freight ≈ invoiceTotal` wins and lifts every
+//! participant; without one, the lowest `Total` on the page is the invoice total. Noughts that
+//! add up to nought are no such combination, and a total of nought gives way to any that is
+//! not: a blank totals block says nothing about the amount printed beside it. Amounts are
+//! reported absolute; a negative total is flagged for the credit decision.
+//!
+//! A subtotal with no tax and no freight to add "comes to" any total that merely equals it (one
+//! line's amount under a column headed `Total`, say), which is two amounts being equal and
+//! not a sum. It does not set aside a larger total, or an amount due, on its own page that is
+//! as well labeled and in the same currency. The total of a part of an invoice (`Total
+//! Parts`, `Total For This Discrepancy`) is never a candidate here: the vocabulary knows
+//! those as labels of something this reader does not extract.
 
 use super::amounts::Amount;
 use super::lexicon::Field;
@@ -23,6 +30,7 @@ pub(crate) struct TotalCandidate {
 pub(crate) struct Totals {
   pub sub_total: Option<MoneyField>,
   pub total_tax: Option<MoneyField>,
+  pub shipping_cost: Option<MoneyField>,
   pub invoice_total: Option<MoneyField>,
   pub amount_due: Option<MoneyField>,
   pub reconciled: bool,
@@ -97,6 +105,18 @@ fn best_by_base<'a>(items: &[&'a TotalCandidate]) -> Option<&'a TotalCandidate> 
     .max_by(|a, b| a.base.total_cmp(&b.base))
 }
 
+/// A subtotal and what was added to it that come to a total: how good a sum it is, and its
+/// parts.
+struct Sum<'a> {
+  quality: f64,
+  sub: &'a TotalCandidate,
+  total: &'a TotalCandidate,
+  taxes: Vec<&'a TotalCandidate>,
+  freight: Option<&'a TotalCandidate>,
+  /// The total is an amount-due line.
+  is_due: bool,
+}
+
 /// Reconcile the candidates. `currency` is the document's code for amounts whose token carries
 /// none.
 pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Totals {
@@ -120,6 +140,7 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
   };
   let subs = of(Field::SubTotal);
   let taxes = of(Field::Tax);
+  let ships = of(Field::Shipping);
   let totals = of(Field::Total);
   let dues = of(Field::AmountDue);
 
@@ -131,14 +152,12 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
     tax_sets.push(taxes.clone());
   }
 
-  // (quality, subtotal, total, taxes used, the total is an amount-due line)
-  let mut best: Option<(
-    f64,
-    &TotalCandidate,
-    &TotalCandidate,
-    Vec<&TotalCandidate>,
-    bool,
-  )> = None;
+  // With no freight, or with any one freight line.
+  let ship_options: Vec<Option<&TotalCandidate>> = std::iter::once(None)
+    .chain(ships.iter().copied().map(Some))
+    .collect();
+
+  let mut best: Option<Sum<'_>> = None;
   for sub in &subs {
     let total_candidates = totals
       .iter()
@@ -150,31 +169,68 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
         continue;
       }
       for set in &tax_sets {
-        let tax_sum: f64 = set.iter().map(|t| t.amount.value).sum();
-        let sum = sub.amount.value + tax_sum;
-        if !close(sum, total.amount.value) {
-          continue;
-        }
-        // A match to the cent outranks one merely within a percent; then label quality.
-        let exact = if (sum - total.amount.value).abs() <= 0.01 {
-          10.0
-        } else {
-          0.0
-        };
-        let quality = exact
-          + sub.base
-          + total.base
-          + set.iter().map(|t| t.base).sum::<f64>()
-          + 0.1 * set.len() as f64
-          - if is_due { 0.05 } else { 0.0 };
-        if best.as_ref().is_none_or(|b| quality > b.0) {
-          best = Some((quality, sub, total, set.clone(), is_due));
+        for ship in &ship_options {
+          let tax_sum: f64 = set.iter().map(|t| t.amount.value).sum();
+          let added = tax_sum + ship.map_or(0.0, |s| s.amount.value);
+          let sum = sub.amount.value + added;
+          if !close(sum, total.amount.value) {
+            continue;
+          }
+          // Nothing added: the subtotal and this total are the same amount, which is no sum.
+          // It gives way to a larger total, or amount due, on the subtotal's page that is as
+          // well labeled and is not in another currency (the same total stated again in a
+          // second currency is a larger number, not more owed). An amount that names no
+          // currency is in the page's.
+          let code_of = |c: &TotalCandidate| c.amount.code.clone().or(currency.map(str::to_string));
+          let another_currency = |rival: &TotalCandidate| matches!((code_of(rival), code_of(total)), (Some(a), Some(b)) if a != b);
+          let rivaled = added == 0.0
+            && totals.iter().chain(&dues).any(|rival| {
+              rival.span.page == sub.span.page
+                && rival.amount.value > total.amount.value
+                && !close(rival.amount.value, total.amount.value)
+                && rival.base >= total.base
+                && !another_currency(rival)
+            });
+          if rivaled {
+            continue;
+          }
+          // A match to the cent outranks one merely within a percent; then label quality.
+          let exact = if (sum - total.amount.value).abs() <= 0.01 {
+            10.0
+          } else {
+            0.0
+          };
+          let quality = exact
+            + sub.base
+            + total.base
+            + set.iter().map(|t| t.base).sum::<f64>()
+            + 0.1 * set.len() as f64
+            + ship.map_or(0.0, |s| s.base + 0.1)
+            - if is_due { 0.05 } else { 0.0 };
+          if best.as_ref().is_none_or(|b| quality > b.quality) {
+            best = Some(Sum {
+              quality,
+              sub,
+              total,
+              taxes: set.clone(),
+              freight: *ship,
+              is_due,
+            });
+          }
         }
       }
     }
   }
 
-  if let Some((_, sub, total, set, is_due)) = best {
+  if let Some(Sum {
+    sub,
+    total,
+    taxes: set,
+    freight: ship,
+    is_due,
+    ..
+  }) = best
+  {
     let invoice_total = money(total, currency, BONUS);
     let amount_due = if is_due {
       Some(invoice_total.clone())
@@ -191,6 +247,10 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
     return Totals {
       sub_total: Some(money(sub, currency, BONUS)),
       total_tax: tax_field(&set, currency, BONUS),
+      // The freight that took part in the sum; failing that, the best labeled the page has.
+      shipping_cost: ship
+        .map(|s| money(s, currency, BONUS))
+        .or_else(|| best_by_base(&ships).map(|s| money(s, currency, 0.0))),
       invoice_total: Some(invoice_total),
       amount_due,
       reconciled: true,
@@ -228,6 +288,7 @@ pub(crate) fn resolve(items: &[TotalCandidate], currency: Option<&str>) -> Total
   Totals {
     sub_total: best_by_base(&subs).map(|c| money(c, currency, 0.0)),
     total_tax: best_by_base(&taxes).map(|c| money(c, currency, 0.0)),
+    shipping_cost: best_by_base(&ships).map(|c| money(c, currency, 0.0)),
     invoice_total: invoice_total.map(|c| money(c, currency, 0.0)),
     amount_due: amount_due.map(|c| money(c, currency, 0.0)),
     reconciled: false,

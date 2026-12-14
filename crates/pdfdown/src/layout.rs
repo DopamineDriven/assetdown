@@ -3,6 +3,7 @@
 
 pub(crate) mod fonts;
 pub(crate) mod interpreter;
+pub(crate) mod paths;
 pub(crate) mod standard14;
 pub(crate) mod tounicode;
 pub(crate) mod words;
@@ -10,7 +11,7 @@ pub(crate) mod words;
 use crate::images::get_inherited_resources;
 use crate::meta::get_inherited_page_box;
 use contentdown::{FontMeta, Word};
-use contentdown::{PageLayout, TextLine, TextSource, TextWord};
+use contentdown::{PageLayout, Ruling, TextLine, TextSource, TextWord};
 use interpreter::{Interpreter, Matrix};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use rayon::prelude::*;
@@ -118,6 +119,7 @@ impl NativeLayout {
       let b = turn_box([image.x0, image.y0, image.x1, image.y1], turn, bbox);
       (image.x0, image.y0, image.x1, image.y1) = (b[0], b[1], b[2], b[3]);
     }
+    turn_rulings(&mut layout.rulings, turn, bbox);
     let (words, lines) = lines_as_they_run(&words, &runs, &fonts, turn, bbox);
     layout.words = words;
     layout.lines = lines;
@@ -146,6 +148,28 @@ pub fn turn_box(b: [f64; 4], degrees: u32, bbox: [f64; 4]) -> [f64; 4] {
     ],
     _ => b,
   }
+}
+
+/// A page's rulings re-expressed in the page frame turned `degrees` clockwise about the page
+/// box `bbox`, in the order rulings are given in: a line that ran across the page runs up it
+/// after a quarter turn.
+pub fn turn_rulings(rulings: &mut Vec<Ruling>, degrees: u32, bbox: [f64; 4]) {
+  if degrees == 0 {
+    return;
+  }
+  let turned = rulings
+    .iter()
+    .map(|r| {
+      let b = turn_box([r.x0, r.y0, r.x1, r.y1], degrees, bbox);
+      Ruling {
+        x0: b[0],
+        y0: b[1],
+        x1: b[2],
+        y1: b[3],
+      }
+    })
+    .collect();
+  *rulings = contentdown::join_rulings(turned);
 }
 
 /// A word stood upright: in the page frame turned by the turn its own text reads at, with the
@@ -336,6 +360,7 @@ pub fn native_layout(doc: &Document, page_num: u32, page_id: ObjectId) -> Native
     words: Vec::new(),
     lines: Vec::new(),
     images: Vec::new(),
+    rulings: Vec::new(),
     warnings: Vec::new(),
   };
 
@@ -373,6 +398,7 @@ pub fn native_layout(doc: &Document, page_num: u32, page_id: ObjectId) -> Native
   layout.words = words;
   layout.lines = lines;
   layout.images = interp.images;
+  layout.rulings = paths::lines_of(interp.rulings);
   layout.warnings.extend(interp.warnings);
   NativeLayout {
     layout,

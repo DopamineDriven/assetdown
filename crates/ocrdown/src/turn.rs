@@ -145,15 +145,15 @@ pub(crate) fn osd_rotation(
 
   let rgb = img.to_rgb8();
   let (w, h) = rgb.dimensions();
-  let tess = tesseract_rs::TesseractAPI::new();
+  let tess = crate::engine::tesseract();
   tess.init(datapath, "osd").ok()?;
   tess.set_page_seg_mode(TessPageSegMode::PSM_OSD_ONLY).ok()?;
   tess
     .set_image(rgb.as_raw(), w as i32, h as i32, 3, (w * 3) as i32)
     .ok()?;
   // The detector's non-text filter reads the resolution off the Leptonica image itself, which a
-  // raw-pixel image lacks, so Tesseract still prints its "Invalid resolution 0 dpi" line here;
-  // the settings below reach everything else the detector does.
+  // raw-pixel image lacks, and remarks on it (`Invalid resolution 0 dpi`) to wherever this
+  // Tesseract writes its remarks; the settings below reach everything else the detector does.
   set_resolution(&tess, ppi.unwrap_or(DEFAULT_SOURCE_PPI));
   let (orient_deg, orient_conf, _script, _script_conf) = tess.detect_os().ok()?;
   Some((osd_correction(orient_deg), orient_conf))

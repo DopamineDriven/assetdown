@@ -760,3 +760,549 @@ fn a_date_is_withheld_once_or_not_at_all_whichever_way_it_was_read() {
   );
   assert_eq!(withheld(&r), Vec::<String>::new());
 }
+
+#[test]
+fn the_candidates_for_each_money_field_are_listed_when_asked_for() {
+  let asked = InvoiceOptions {
+    include_candidates: Some(true),
+    ..InvoiceOptions::default()
+  };
+  let listed = |r: &InvoiceResult, field: &str| -> Option<String> {
+    let opening = format!("candidates for {field}: ");
+    r.warnings
+      .iter()
+      .find_map(|w| w.strip_prefix(&opening).map(str::to_string))
+  };
+  let r = extract_from_pages(&[acme_page()], Some(&asked));
+  assert_eq!(listed(&r, "SubTotal").as_deref(), Some("$12,450.00 (0.94)"));
+  assert_eq!(listed(&r, "Tax").as_deref(), Some("$871.50 (0.94)"));
+  assert_eq!(
+    listed(&r, "AmountDue").as_deref(),
+    Some("$13,321.50 (0.99)"),
+    "each as the page prints it, with how well its label and its place speak for it"
+  );
+  assert_eq!(
+    listed(&r, "Total").as_deref(),
+    Some("$13,321.50 (0.90)"),
+    "the same amount, as the `Total` that opens `Total Amount Due` points at it"
+  );
+
+  // Every amount a label of the field points at, not only the one taken.
+  let two = super::super::testing::page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (400.0, 300.0, 10.0, false, "Total: $50.00"),
+    (400.0, 260.0, 10.0, false, "Total: $75.00"),
+  ]);
+  let r = extract_from_pages(&[two], Some(&asked));
+  assert_eq!(
+    listed(&r, "Total").as_deref(),
+    Some("$50.00 (0.99) | $75.00 (0.99)")
+  );
+  assert_eq!(listed(&r, "Tax"), None, "a field with none is not listed");
+
+  // Not asked for, nothing is listed.
+  let r = extract_from_pages(&[acme_page()], None);
+  assert!(!r.warnings.iter().any(|w| w.starts_with("candidates for")));
+}
+
+#[test]
+fn freight_is_read_and_a_total_that_needs_it_is_the_total() {
+  use super::super::testing::page;
+  // One line of goods, whose amount stands under a column headed `Total Amt`, and a totals
+  // block whose total is the subtotal and the freight together.
+  let parts = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 730.0, 10.0, false, "Invoice No: A-10045"),
+    (
+      40.0,
+      480.0,
+      10.0,
+      false,
+      "Item Description Shipped Unit Price",
+    ),
+    (480.0, 480.0, 10.0, false, "Total Amt"),
+    (40.0, 440.0, 10.0, false, "1 Seal, main gear 1.00 $241.30"),
+    (480.0, 440.0, 10.0, false, "$241.30"),
+    (420.0, 162.0, 10.0, false, "SubTotal: $241.30"),
+    (420.0, 151.0, 10.0, false, "Tax Total: $0.00"),
+    (420.0, 122.0, 10.0, false, "Freight: $63.45"),
+    (420.0, 107.0, 10.0, false, "Total: $304.75"),
+  ]);
+  let r = extract_from_pages(&[parts], None);
+  let value = |field: &Option<MoneyField>| field.as_ref().map(|f| f.value);
+  assert_eq!(value(&r.fields.invoice_total), Some(304.75));
+  assert_eq!(value(&r.fields.sub_total), Some(241.30));
+  assert_eq!(value(&r.fields.shipping_cost), Some(63.45));
+  assert_eq!(
+    r.fields.shipping_cost.as_ref().map(|f| f.text.as_str()),
+    Some("$63.45")
+  );
+}
+
+#[test]
+fn a_total_that_says_what_it_is_the_total_of_is_not_the_invoice_s() {
+  use super::super::testing::page;
+  let value = |r: &InvoiceResult| r.fields.invoice_total.as_ref().map(|f| f.value);
+  // A work order: what each kind of charge comes to, and what is owed in all.
+  let order = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (50.0, 600.0, 10.0, false, "Total Balance Due $913.47"),
+    (300.0, 300.0, 10.0, false, "Total Labor: $0.00"),
+    (300.0, 286.0, 10.0, false, "Total Parts: $861.12"),
+    (300.0, 272.0, 10.0, false, "Total Shipping: $52.35"),
+  ]);
+  assert_eq!(value(&extract_from_pages(&[order], None)), Some(913.47));
+
+  // One job's total, lower on the page than the invoice's.
+  let jobs = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (300.0, 400.0, 10.0, false, "Total Charges: $ 5,214.61"),
+    (
+      300.0,
+      200.0,
+      10.0,
+      false,
+      "Total For This Discrepancy: $ 291.15",
+    ),
+  ]);
+  assert_eq!(value(&extract_from_pages(&[jobs], None)), Some(5214.61));
+
+  // The same, with each amount set apart at the right of its line, a count that a line
+  // opening with `Total` ends in, and the invoice's own total on the page after.
+  let first = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (50.0, 560.0, 10.0, false, "Total Time: 8,215.4"),
+    (400.0, 560.0, 10.0, false, "Cycles: 5,307"),
+    (300.0, 400.0, 10.0, false, "Total For This Discrepancy:"),
+    (520.0, 400.0, 10.0, false, "$ 180.00"),
+    (300.0, 80.0, 10.0, false, "Total Labor - 4.25 Hours:"),
+    (520.0, 80.0, 10.0, false, "$ 361.25"),
+    (300.0, 54.0, 10.0, false, "SubTotal:"),
+    (520.0, 54.0, 10.0, false, "$ 547.19"),
+  ]);
+  let mut second = page(&[
+    (300.0, 675.0, 10.0, false, "Total Charges:"),
+    (520.0, 675.0, 10.0, false, "$ 547.19"),
+  ]);
+  second.page = 2;
+  assert_eq!(
+    value(&extract_from_pages(&[first, second], None)),
+    Some(547.19)
+  );
+
+  // A currency's code between the label and the amount is not a word of that kind.
+  let coded = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (300.0, 400.0, 10.0, false, "Total: USD 90.00"),
+    (300.0, 200.0, 10.0, false, "Total EUR 75.00"),
+  ]);
+  assert_eq!(value(&extract_from_pages(&[coded], None)), Some(75.0));
+}
+
+#[test]
+fn a_total_with_its_amount_on_its_own_line_has_no_second_amount_on_the_line_below() {
+  use super::super::testing::page;
+  // The amount stands apart at the right of its label's line, and a remark under the label
+  // ends in another amount.
+  let remarked = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (120.0, 358.0, 10.0, false, "Subtotal:"),
+    (400.0, 358.0, 10.0, false, "$14.35"),
+    (120.0, 329.0, 10.0, false, "Total:"),
+    (400.0, 329.0, 10.0, false, "$14.35"),
+    (
+      120.0,
+      303.0,
+      10.0,
+      false,
+      "Comments: order approved for $23.80",
+    ),
+  ]);
+  let r = extract_from_pages(&[remarked], None);
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|f| f.value),
+    Some(14.35)
+  );
+
+  // A label with nothing on its own line still takes the amount under it.
+  let under = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (120.0, 329.0, 10.0, false, "Total"),
+    (120.0, 303.0, 10.0, false, "$23.80"),
+  ]);
+  let r = extract_from_pages(&[under], None);
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|f| f.value),
+    Some(23.80)
+  );
+}
+
+#[test]
+fn a_total_stated_again_in_another_currency_is_not_a_larger_total() {
+  use super::super::testing::page;
+  // Each line's currency stands in a column of its own, between the label and the amount.
+  let twice = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (250.0, 434.0, 10.0, false, "NET TOTAL"),
+    (380.0, 434.0, 10.0, false, "USD"),
+    (480.0, 434.0, 10.0, false, "1,530.20"),
+    (250.0, 415.0, 10.0, false, "GROSS TOTAL"),
+    (380.0, 415.0, 10.0, false, "USD"),
+    (480.0, 415.0, 10.0, false, "1,530.20"),
+    (250.0, 391.0, 10.0, false, "TOTAL"),
+    (380.0, 391.0, 10.0, false, "AED"),
+    (480.0, 391.0, 10.0, false, "5,620.16"),
+  ]);
+  let r = extract_from_pages(&[twice], None);
+  let total = r.fields.invoice_total.as_ref().expect("a total");
+  assert_eq!(total.value, 1530.2);
+  assert_eq!(total.currency_code.as_deref(), Some("USD"));
+
+  // A label that names its currency gives it to the amount beside it.
+  let labeled = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (250.0, 415.0, 10.0, false, "Total EUR"),
+    (480.0, 415.0, 10.0, false, "75.00"),
+  ]);
+  let r = extract_from_pages(&[labeled], None);
+  assert_eq!(
+    r.fields
+      .invoice_total
+      .as_ref()
+      .and_then(|f| f.currency_code.as_deref()),
+    Some("EUR")
+  );
+}
+
+#[test]
+fn a_date_that_does_not_open_its_value_is_read_where_no_label_has_one_that_does() {
+  use super::super::testing::page;
+  let date = |r: &InvoiceResult| r.fields.invoice_date.as_ref().map(|d| d.value.clone());
+  // The place the invoice was written in, then the day.
+  let placed = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 716.0, 10.0, false, "Date: Springfield, 25.06.2031"),
+  ]);
+  let r = extract_from_pages(&[placed], None);
+  assert_eq!(date(&r).as_deref(), Some("2031-06-25"));
+  let read = r.fields.invoice_date.as_ref().unwrap();
+  assert_eq!(
+    read.text, "25.06.2031",
+    "the date's own words, not the place's"
+  );
+
+  // The number and the date under one label, the date last.
+  let joined = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (
+      380.0,
+      716.0,
+      10.0,
+      false,
+      "Invoice No. / Date: A-10045 / 14.03.2031",
+    ),
+  ]);
+  let r = extract_from_pages(&[joined], None);
+  assert_eq!(date(&r).as_deref(), Some("2031-03-14"));
+
+  // A date that opens its value is taken before one that does not, whichever label is the
+  // better: what a page gave before, it gives still.
+  let both = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (
+      380.0,
+      730.0,
+      10.0,
+      false,
+      "Invoice Date: as agreed on 02/01/2031",
+    ),
+    (380.0, 716.0, 10.0, false, "Date 03/04/2031"),
+  ]);
+  assert_eq!(
+    date(&extract_from_pages(&[both], None)).as_deref(),
+    Some("2031-03-04")
+  );
+}
+
+fn number_on(lines: &[(f64, f64, &str)]) -> Option<String> {
+  use super::super::testing::page;
+  let mut runs = vec![(50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES")];
+  runs.extend(lines.iter().map(|&(x, y, text)| (x, y, 10.0, false, text)));
+  extract_from_pages(&[page(&runs)], None)
+    .fields
+    .invoice_id
+    .map(|id| id.value)
+}
+
+#[test]
+fn an_invoice_number_is_read_under_each_way_a_page_writes_its_label() {
+  // The ordinal sign for the degree sign.
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "INVOICE N\u{ba} : 530218-01")]).as_deref(),
+    Some("530218-01")
+  );
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Invoice N\u{b0} 530218-01")]).as_deref(),
+    Some("530218-01")
+  );
+  // The title and then the number.
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "TAX INVOICE AE31-00215")]).as_deref(),
+    Some("AE31-00215")
+  );
+  // A credit note's.
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Cr. Note : CN-0042")]).as_deref(),
+    Some("CN-0042")
+  );
+}
+
+#[test]
+fn a_number_in_two_words_is_one_number_when_capitals_open_it() {
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Invoice No: AC 40718")]).as_deref(),
+    Some("AC 40718")
+  );
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Invoice no. LTN 3090417 | Date: 14-May-31")]).as_deref(),
+    Some("LTN 3090417")
+  );
+  // Not a word and a number, an amount, or a page.
+  assert_eq!(number_on(&[(380.0, 716.0, "Invoice No: Page 12")]), None);
+  assert_eq!(number_on(&[(380.0, 716.0, "Invoice No: USD 250.00")]), None);
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Invoice No: PENDING 2031")]),
+    None
+  );
+}
+
+#[test]
+fn a_reference_or_a_bare_number_label_is_the_invoice_s_only_where_no_other_label_gives_one() {
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Reference Number: 41-2031-SC2045")]).as_deref(),
+    Some("41-2031-SC2045")
+  );
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "No. : 4471902")]).as_deref(),
+    Some("4471902")
+  );
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "N\u{ba} 0001-00000265")]).as_deref(),
+    Some("0001-00000265")
+  );
+  // The invoice's own label is believed before either, wherever each stands.
+  assert_eq!(
+    number_on(&[
+      (380.0, 730.0, "Reference Number: 41-2031-SC2045"),
+      (380.0, 716.0, "No. : 4471902"),
+      (380.0, 702.0, "Invoice No: A-10045"),
+    ])
+    .as_deref(),
+    Some("A-10045")
+  );
+  // A bare label that does not open its line labels something else.
+  assert_eq!(number_on(&[(380.0, 716.0, "Ph No. 555-0142-7700")]), None);
+  assert_eq!(
+    number_on(&[(380.0, 716.0, "Registered in England No. 7701552")]),
+    None
+  );
+  assert_eq!(
+    number_on(&[(50.0, 400.0, "NO. 2 PROPELLER - BLADE DRESSED")]),
+    None
+  );
+}
+
+#[test]
+fn a_bare_number_label_gives_the_one_word_after_it() {
+  use super::super::testing::page;
+  // A colon that stands by itself is no part of the number's own text.
+  let r = extract_from_pages(
+    &[page(&[
+      (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+      (380.0, 716.0, 10.0, false, "No. : 4471902"),
+    ])],
+    None,
+  );
+  let id = r.fields.invoice_id.as_ref().expect("a number");
+  assert_eq!(id.text, "4471902");
+  assert!((id.confidence - 0.80).abs() < 1e-9, "{}", id.confidence);
+  // A word between the label and a number says what is numbered, and it is not the invoice.
+  assert_eq!(number_on(&[(380.0, 716.0, "NO. ORDER 4500012")]), None);
+  assert_eq!(number_on(&[(380.0, 716.0, "No. AB 10045")]), None);
+}
+
+#[test]
+fn every_total_of_a_part_the_vocabulary_names_is_passed_over() {
+  use super::super::testing::page;
+  for label in [
+    "Total Labor",
+    "Total Labour",
+    "Total Parts",
+    "Total Material",
+    "Total Materials",
+    "Total Shipping",
+    "Total Freight",
+    "Total Misc",
+    "Total Miscellaneous",
+    "Total Outside Repair",
+    "Total Outside Services",
+    "Total Hours",
+    "Total Hrs",
+    "Total Time",
+    "Total Cycles",
+    "Total Landings",
+    "Total For This",
+    "Total This",
+    "Labor Total",
+    "Labour Total",
+    "Parts Total",
+    "Materials Total",
+  ] {
+    let part = format!("{label}: 40.00");
+    let r = extract_from_pages(
+      &[page(&[
+        (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+        (300.0, 400.0, 10.0, false, "Invoice Total: 90.00"),
+        (300.0, 200.0, 10.0, false, part.as_str()),
+      ])],
+      None,
+    );
+    assert_eq!(
+      r.fields.invoice_total.as_ref().map(|f| f.value),
+      Some(90.0),
+      "{label}"
+    );
+  }
+}
+
+#[test]
+fn a_label_with_its_amount_below_keeps_it_whatever_another_label_has_on_its_line() {
+  use super::super::testing::page;
+  // The total in a box at the head of the page, and a totals block left blank at its foot.
+  let boxed = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (450.0, 700.0, 10.0, false, "Invoice Total"),
+    (450.0, 686.0, 10.0, false, "$120.00"),
+    (300.0, 200.0, 10.0, false, "Total: $0.00"),
+  ]);
+  let r = extract_from_pages(&[boxed], None);
+  assert_eq!(
+    r.fields.invoice_total.as_ref().map(|f| f.value),
+    Some(120.0)
+  );
+}
+
+#[test]
+fn an_amount_takes_the_currency_that_follows_it_or_that_its_label_names() {
+  use super::super::testing::page;
+  let currency = |r: &InvoiceResult| {
+    r.fields
+      .invoice_total
+      .as_ref()
+      .and_then(|f| f.currency_code.clone())
+  };
+  // The page is in dollars by what else it says; its total is in what stands beside it.
+  let after = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (50.0, 600.0, 10.0, false, "Labor at USD 95.00 an hour"),
+    (50.0, 586.0, 10.0, false, "Parts at cost, USD 40.00"),
+    (250.0, 415.0, 10.0, false, "TOTAL"),
+    (380.0, 415.0, 10.0, false, "5,620.16"),
+    (480.0, 415.0, 10.0, false, "AED"),
+  ]);
+  let r = extract_from_pages(&[after], None);
+  assert_eq!(r.fields.currency_code.as_deref(), Some("USD"));
+  assert_eq!(currency(&r).as_deref(), Some("AED"));
+
+  let named = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (50.0, 600.0, 10.0, false, "Labor at USD 95.00 an hour"),
+    (50.0, 586.0, 10.0, false, "Parts at cost, USD 40.00"),
+    // The label heads its amount, so no code stands beside the amount on its own line.
+    (450.0, 415.0, 10.0, false, "Total EUR"),
+    (450.0, 401.0, 10.0, false, "75.00"),
+  ]);
+  let r = extract_from_pages(&[named], None);
+  assert_eq!(r.fields.currency_code.as_deref(), Some("USD"));
+  assert_eq!(currency(&r).as_deref(), Some("EUR"));
+}
+
+#[test]
+fn freight_is_read_from_the_last_of_the_cells_to_its_label_s_right() {
+  use super::super::testing::page;
+  let carried = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (300.0, 162.0, 10.0, false, "Subtotal"),
+    (480.0, 162.0, 10.0, false, "$100.00"),
+    (300.0, 148.0, 10.0, false, "Freight"),
+    (380.0, 148.0, 10.0, false, "By road"),
+    (480.0, 148.0, 10.0, false, "$20.00"),
+    (300.0, 134.0, 10.0, false, "Total"),
+    (480.0, 134.0, 10.0, false, "$120.00"),
+  ]);
+  let read = read_pages(&[carried], None);
+  assert_eq!(
+    read.result.fields.shipping_cost.as_ref().map(|f| f.value),
+    Some(20.0)
+  );
+  assert!(
+    read.reconciled,
+    "the subtotal and the freight come to the total"
+  );
+}
+
+#[test]
+fn a_field_read_by_a_later_reading_is_not_also_counted_as_withheld() {
+  use super::super::testing::page;
+  let withheld = |r: &InvoiceResult| -> Vec<String> {
+    r.warnings
+      .iter()
+      .filter(|w| w.contains("withheld"))
+      .cloned()
+      .collect()
+  };
+  // A date that opens its value, recognized too faintly to report, and one further along
+  // in its value that is clear.
+  let mut dated = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 730.0, 10.0, false, "Date: Springfield, 25.06.2031"),
+    (50.0, 700.0, 10.0, false, "Invoice date"),
+    (50.0, 686.0, 10.0, false, "03/04/2031"),
+  ]);
+  for word in dated.words.iter_mut().filter(|w| w.text == "03/04/2031") {
+    word.confidence = Some(0.2);
+  }
+  let r = extract_from_pages(&[dated], None);
+  assert_eq!(
+    r.fields.invoice_date.as_ref().map(|d| d.value.as_str()),
+    Some("2031-06-25")
+  );
+  assert_eq!(withheld(&r), Vec::<String>::new());
+
+  // A number in one word, faint, and one in two words that is clear.
+  let mut numbered = page(&[
+    (50.0, 760.0, 14.0, true, "ACME AVIATION SERVICES"),
+    (380.0, 716.0, 10.0, false, "Invoice No: A-10045"),
+    (380.0, 702.0, 10.0, false, "Invoice No: AC 40718"),
+  ]);
+  for word in numbered.words.iter_mut().filter(|w| w.y0 == 716.0) {
+    word.confidence = Some(0.2);
+  }
+  let r = extract_from_pages(&[numbered.clone()], None);
+  assert_eq!(
+    r.fields.invoice_id.as_ref().map(|id| id.value.as_str()),
+    Some("AC 40718")
+  );
+  assert_eq!(withheld(&r), Vec::<String>::new());
+
+  // Every number faint: it is withheld once, not once for each way of reading it.
+  for word in &mut numbered.words {
+    word.confidence = Some(0.2);
+  }
+  let r = extract_from_pages(&[numbered], None);
+  assert_eq!(r.fields.invoice_id, None);
+  assert_eq!(
+    withheld(&r),
+    ["1 field(s) withheld under the 0.3 confidence floor"]
+  );
+}

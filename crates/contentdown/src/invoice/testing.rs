@@ -59,6 +59,7 @@ pub(crate) fn page(runs: &[Run<'_>]) -> PageLayout {
     words,
     lines,
     images: Vec::new(),
+    rulings: Vec::new(),
     warnings: Vec::new(),
   }
 }

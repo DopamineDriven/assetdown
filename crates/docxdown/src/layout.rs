@@ -371,6 +371,7 @@ impl Flow<'_> {
       words,
       lines,
       images: Vec::new(),
+      rulings: Vec::new(),
       warnings,
     }
   }

@@ -2,10 +2,12 @@
 //! native PDF, the OCR cascade, a workbook's logical pages, or a consumer's own layout call).
 //! This file is the engine's entry; the modules beside it do the reading.
 
-use super::amounts::{Amount, Separator, has_decimals, parse_amount, written_as_money};
+use super::amounts::{Amount, CODES, Separator, has_decimals, parse_amount, written_as_money};
 use super::anchors::{Candidate, MAX_VALUE_TOKENS, Seat, candidates, score};
 use super::dates::{parse_date, past_month_end};
-use super::identifiers::{parse_identifier, parse_registration, parse_serial};
+use super::identifiers::{
+  parse_identifier, parse_invoice_number, parse_registration, parse_serial,
+};
 use super::lexicon::Hit;
 use super::lexicon::{Field, PageRole, role_of_title};
 use super::parties::{Party, party_block, vendor};
@@ -47,12 +49,29 @@ fn source_of(pages: &[PageLayout]) -> InvoiceSource {
   }
 }
 
+/// How far below one that stands apart from the line items a serial number among them is
+/// ranked: by what a label under its value loses to one beside it, and half as much again.
+const AMONG_LINES: f64 = 0.1;
+
 /// A value a validator accepted from a candidate: the normalized value, the validator's score,
-/// and how many leading tokens of the candidate it used.
+/// and which tokens of the candidate it is, by the first of them and how many.
 struct Accepted {
   value: String,
   validator: f64,
+  from: usize,
   tokens_used: usize,
+}
+
+/// What a field's value must read as: the text of a candidate in, the value out.
+type Reads<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Where in a candidate's text its value may stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+  /// At its opening: the text itself, or its leading tokens.
+  Opening,
+  /// Wherever it is first met, behind words that are not it (`Springfield, 25.06.2031`).
+  Anywhere,
 }
 
 /// How an amount on the page is written, most like money first.
@@ -160,6 +179,9 @@ struct Reader<'a> {
   opts: Option<&'a InvoiceOptions>,
   warnings: Vec<String>,
   withheld: usize,
+  /// Where the rows of the invoice's line items lie, each with its page's place among the
+  /// pages: a serial number that stands there may be a part's.
+  lines: Vec<(usize, [f64; 4])>,
 }
 
 impl<'a> Reader<'a> {
@@ -181,24 +203,54 @@ impl<'a> Reader<'a> {
     field: Field,
     validate: &dyn Fn(&str) -> Option<(String, f64)>,
   ) -> Option<(String, String, f64, FieldSpan)> {
+    self.best_within(field, validate, Within::Opening)
+  }
+
+  /// Whether a candidate stands among the rows of the invoice's line items.
+  fn among_the_lines(&self, c: &Candidate) -> bool {
+    let Some(page) = self.page(c.page_index) else {
+      return false;
+    };
+    let at = span_of(page, &c.words);
+    let (x, y) = ((at.x0 + at.x1) / 2.0, (at.y0 + at.y1) / 2.0);
+    self.lines.iter().any(|&(index, [x0, y0, x1, y1])| {
+      index == c.page_index && x0 <= x && x <= x1 && y0 <= y && y <= y1
+    })
+  }
+
+  /// The same, with the value allowed to stand where `within` says in its candidate's text.
+  fn best_within(
+    &mut self,
+    field: Field,
+    validate: &dyn Fn(&str) -> Option<(String, f64)>,
+    within: Within,
+  ) -> Option<(String, String, f64, FieldSpan)> {
     let cands = candidates(&self.first, &self.hits, field);
-    let mut picked: Option<(f64, &Candidate, Accepted)> = None;
+    // (what it is ranked by, its score, the candidate, what was accepted)
+    let mut picked: Option<(f64, f64, &Candidate, Accepted)> = None;
     let mut seen: Vec<String> = Vec::new();
     for c in &cands {
-      // A value is a handful of tokens at most; try the leading runs from the longest down.
+      // A serial number among the line items may be a part's: one that stands apart from
+      // them is believed before it unless it scores well below it.
+      let among_lines = field == Field::Serial && self.among_the_lines(c);
+      // A value is a handful of tokens at most; try the runs from the longest down, those
+      // that open the text first.
       let tokens: Vec<&str> = c.text.split_whitespace().take(MAX_VALUE_TOKENS).collect();
-      let mut accepted: Option<Accepted> = None;
-      for k in (1..=tokens.len()).rev() {
-        let text = tokens[..k].join(" ");
-        if let Some((value, validator)) = validate(&text) {
-          accepted = Some(Accepted {
+      let starts = match within {
+        Within::Opening => 1.min(tokens.len()),
+        Within::Anywhere => tokens.len(),
+      };
+      let accepted = (0..starts).find_map(|from| {
+        (1..=tokens.len() - from).rev().find_map(|k| {
+          let (value, validator) = validate(&tokens[from..from + k].join(" "))?;
+          Some(Accepted {
             value,
             validator,
+            from,
             tokens_used: k,
-          });
-          break;
-        }
-      }
+          })
+        })
+      });
       let Some(a) = accepted else { continue };
       let mut total = score(
         c.label_score,
@@ -212,8 +264,13 @@ impl<'a> Reader<'a> {
       if self.opts.and_then(|o| o.include_candidates) == Some(true) {
         seen.push(format!("{} ({:.2})", a.value, total));
       }
-      if picked.as_ref().is_none_or(|(s, _, _)| total > *s) {
-        picked = Some((total, c, a));
+      let rank = if among_lines {
+        total - AMONG_LINES
+      } else {
+        total
+      };
+      if picked.as_ref().is_none_or(|(held, _, _, _)| rank > *held) {
+        picked = Some((rank, total, c, a));
       }
     }
     if !seen.is_empty() {
@@ -221,25 +278,100 @@ impl<'a> Reader<'a> {
         .warnings
         .push(format!("candidates for {field:?}: {}", seen.join(" | ")));
     }
-    let (total, c, a) = picked?;
+    let (_, total, c, a) = picked?;
     let confidence = total.min(0.99);
     if confidence < CONFIDENCE_FLOOR {
       self.withheld += 1;
       return None;
     }
     let page = self.page(c.page_index)?;
-    let used = if a.tokens_used >= c.words.len() {
+    let used: Vec<usize> = if a.from == 0 && a.tokens_used >= c.words.len() {
       c.words.clone()
     } else {
-      c.words[..a.tokens_used].to_vec()
+      c.words
+        .iter()
+        .copied()
+        .skip(a.from)
+        .take(a.tokens_used)
+        .collect()
     };
     let text = c
       .text
       .split_whitespace()
+      .skip(a.from)
       .take(a.tokens_used)
       .collect::<Vec<_>>()
       .join(" ");
     Some((a.value, text, confidence, span_of(page, &used)))
+  }
+
+  /// A number under a label that says a number and not whose, opening its line: the bare
+  /// word for one (`No. : 4471902`, `Nº 0001-00000265`), or a reference (`Reference Number:
+  /// 41-2031-SC2045`). It is asked last, where no label of the invoice's own gave a number,
+  /// and is as sure as a label spelled not quite right. These are not labels of the
+  /// vocabulary, so they take nothing from another field: the `No.` of `Ph No.` or of a
+  /// sentence does not open its line. The number is the one word after the label: a word
+  /// between them says what is numbered (`NO. ORDER 4500012`), and that is not the invoice.
+  fn unowned_number(&mut self) -> Option<StringField> {
+    const OPENINGS: [&[&str]; 12] = [
+      &["reference", "number"],
+      &["reference", "no"],
+      &["reference", "#"],
+      &["ref", "no"],
+      &["ref", "#"],
+      &["our", "reference"],
+      &["our", "ref"],
+      &["no"],
+      &["n\u{ba}"],
+      &["n\u{b0}"],
+      &["nr"],
+      &["number"],
+    ];
+    let found = self.first.iter().find_map(|s| {
+      let spelled: Vec<String> = s
+        .tokens
+        .iter()
+        .take(2)
+        .map(|token| token.trim_end_matches([':', '.']).to_lowercase())
+        .collect();
+      let label = OPENINGS.iter().find(|opening| {
+        opening.len() <= spelled.len() && opening.iter().zip(&spelled).all(|(a, b)| a == b)
+      })?;
+      // What follows the label, past a colon that stands by itself.
+      let colon = s.tokens.get(label.len()).is_some_and(|t| t == ":");
+      let from = label.len() + usize::from(colon);
+      let text = s.tokens.get(from)?.clone();
+      let number = parse_identifier(&text)?;
+      Some((s, from, text, number))
+    });
+    let (s, from, text, value) = found?;
+    let confidence = score(0.6, 1.0, 1.0, s.ocr_confidence).min(0.99);
+    if confidence < CONFIDENCE_FLOOR {
+      return None;
+    }
+    let page = self.page(s.page_index)?;
+    let words: Vec<usize> = s.words.iter().copied().skip(from).take(1).collect();
+    Some(StringField {
+      value,
+      text,
+      confidence,
+      span: Some(span_of(page, &words)),
+    })
+  }
+
+  /// The field as the first of `readings` gives it, each a label's field and what its value
+  /// must read as: a later one is asked only where every one before it gave nothing, so what
+  /// an earlier one reads never moves. It counts as withheld at most once.
+  fn first_string_field(&mut self, readings: &[(Field, Reads<'_>)]) -> Option<StringField> {
+    let withheld = self.withheld;
+    let found = readings
+      .iter()
+      .find_map(|&(field, validate)| self.string_field(field, validate));
+    self.withheld = match found {
+      Some(_) => withheld,
+      None => self.withheld.min(withheld + 1),
+    };
+    found
   }
 
   fn string_field(
@@ -262,6 +394,8 @@ impl<'a> Reader<'a> {
     let separator: Separator = self.priors.separator;
     let mut out = Vec::new();
     for (segs, hits) in [(&self.first, &self.hits), (&self.last, &self.last_hits)] {
+      // The amounts of this page, each with the label that found it and where it sits from it.
+      let mut found: Vec<(usize, Seat, TotalCandidate)> = Vec::new();
       for c in candidates(segs, hits, field) {
         let tokens: Vec<&str> = c.text.split_whitespace().collect();
         // The whole text; else its last token, else its first. A long remainder is prose, and a
@@ -296,7 +430,7 @@ impl<'a> Reader<'a> {
             attempts.push((opening.to_string(), first.1));
           }
         }
-        let Some((text, words, amount)) = attempts
+        let Some((text, words, mut amount)) = attempts
           .into_iter()
           .find_map(|(text, words)| parse_amount(&text, separator).map(|a| (text, words, a)))
         else {
@@ -305,22 +439,91 @@ impl<'a> Reader<'a> {
         let Some(page) = self.page(c.page_index) else {
           continue;
         };
-        out.push(TotalCandidate {
-          field,
-          amount,
-          text,
-          span: span_of(page, &words),
-          base: score(c.label_score, 1.0, c.geometry_score, c.ocr_confidence).min(0.99),
-        });
+        // An amount that names no currency is in the one that stands beside it on its line,
+        // a word of its own before or after it (`TOTAL  AED  5,620.16`), and failing that the
+        // one its label names (`Total USD`).
+        if amount.code.is_none() {
+          let code = |text: &str| {
+            let word = text
+              .trim_matches(|ch: char| !ch.is_ascii_alphabetic())
+              .to_ascii_uppercase();
+            CODES.contains(&word.as_str()).then_some(word)
+          };
+          let line = words
+            .first()
+            .and_then(|&w| page.words.get(w))
+            .map(|w| w.line);
+          let beside = |at: Option<usize>| {
+            at.and_then(|at| page.words.get(at))
+              .filter(|word| Some(word.line) == line)
+              .and_then(|word| code(&word.text))
+          };
+          amount.code = beside(words.first().and_then(|&w| w.checked_sub(1)))
+            .or_else(|| beside(words.last().map(|&w| w + 1)))
+            .or_else(|| c.label.text.split_whitespace().find_map(code));
+        }
+        found.push((
+          c.found_by,
+          c.seat,
+          TotalCandidate {
+            field,
+            amount,
+            text,
+            span: span_of(page, &words),
+            base: score(c.label_score, 1.0, c.geometry_score, c.ocr_confidence).min(0.99),
+          },
+        ));
       }
+      // A label with its amount on its own line, after it or set apart to its right, has no
+      // second amount on the line below: what stands there is the next thing on the page.
+      let on_its_line: Vec<usize> = found
+        .iter()
+        .filter(|(_, seat, _)| *seat != Seat::Below)
+        .map(|(label, _, _)| *label)
+        .collect();
+      out.extend(
+        found
+          .into_iter()
+          .filter(|(label, seat, _)| *seat != Seat::Below || !on_its_line.contains(label))
+          .map(|(_, _, candidate)| candidate),
+      );
     }
     out
   }
 
-  fn totals(&self) -> Totals {
+  /// The totals of the pages, reconciled. Where the candidates were asked for, each money
+  /// field's are listed first, as the page prints them and in the order they were met, each
+  /// with how well its label and its place speak for it before any reconciling.
+  fn totals(&mut self) -> Totals {
     let mut items = Vec::new();
-    for field in [Field::SubTotal, Field::Tax, Field::Total, Field::AmountDue] {
-      items.extend(self.money_candidates(field));
+    for field in [
+      Field::SubTotal,
+      Field::Tax,
+      Field::Shipping,
+      Field::Total,
+      Field::AmountDue,
+    ] {
+      let found = self.money_candidates(field);
+      if self.opts.and_then(|o| o.include_candidates) == Some(true) && !found.is_empty() {
+        // An amount two labels of the field point at (`Sales Tax`, and the `Tax` in it) is
+        // listed once, as the better of the two.
+        let mut once: Vec<&TotalCandidate> = Vec::new();
+        for c in &found {
+          match once.iter_mut().find(|held| held.span == c.span) {
+            Some(held) if c.base > held.base => *held = c,
+            Some(_) => {}
+            None => once.push(c),
+          }
+        }
+        let seen: Vec<String> = once
+          .iter()
+          .map(|c| format!("{} ({:.2})", c.text, c.base))
+          .collect();
+        self
+          .warnings
+          .push(format!("candidates for {field:?}: {}", seen.join(" | ")));
+      }
+      items.extend(found);
     }
     resolve(&items, self.priors.currency.as_deref())
   }
@@ -437,19 +640,25 @@ impl<'a> Reader<'a> {
       .collect()
   }
 
-  /// A date a label points at. One written as a day there is, is taken wherever there is one,
-  /// exactly as it was before days past a month's end were read at all. Only where no label
-  /// points at such a date is one written as a day past the end of its month (`4/31`, `2/30`)
-  /// read, as the month's last day: scored as any date is, never surer than `PAST_MONTH_END`,
-  /// and with a warning that says what was written and what was read.
+  /// A date a label points at. One written as a day there is, opening its label's value, is
+  /// taken wherever there is one, exactly as it was before the two readings below existed.
+  /// Failing that, one that stands further along in a value is read (`Springfield,
+  /// 25.06.2031`; a number and then its date under one label). Failing that, one written as
+  /// a day past the end of its month (`4/31`, `2/30`) is read as the month's last day: scored
+  /// as any date is, never surer than `PAST_MONTH_END`, and with a warning that says what was
+  /// written and what was read.
   fn date_field(&mut self, field: Field) -> Option<DateField> {
     let order = self.priors.order;
     let sure = |unambiguous: bool| if unambiguous { 1.0 } else { 0.8 };
+    let as_written =
+      |t: &str| parse_date(t, order).map(|(date, unambiguous)| (date, sure(unambiguous)));
     let withheld = self.withheld;
-    let as_written = self.best(field, &|t| {
-      parse_date(t, order).map(|(date, unambiguous)| (date, sure(unambiguous)))
-    });
-    if let Some((value, text, confidence, span)) = as_written {
+    let found = self
+      .best_within(field, &as_written, Within::Opening)
+      .or_else(|| self.best_within(field, &as_written, Within::Anywhere));
+    if let Some((value, text, confidence, span)) = found {
+      // The field is read, so it is not one of those withheld, whichever reading fell short.
+      self.withheld = withheld;
       return Some(DateField {
         value,
         text,
@@ -461,7 +670,7 @@ impl<'a> Reader<'a> {
       past_month_end(t, order).map(|(date, unambiguous)| (date, sure(unambiguous)))
     });
     let Some((value, text, confidence, span)) = past else {
-      // The field is withheld once, whichever of the two readings fell under the floor.
+      // The field is withheld once, however many of the readings fell under the floor.
       self.withheld = self.withheld.min(withheld + 1);
       return None;
     };
@@ -614,6 +823,17 @@ pub fn extract_from_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -
 
 /// Header fields from pages by their labels alone, with the last resort's guess beside them.
 pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesRead {
+  read(pages, opts, true)
+}
+
+/// [`read_pages`] with no line items read from the tables of the pages, and so with nothing
+/// that turns on where the lines are (which of two serial numbers stands among them). For a
+/// format that knows its lines another way, as a workbook does from its formulas.
+pub fn read_pages_by_labels(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesRead {
+  read(pages, opts, false)
+}
+
+fn read(pages: &[PageLayout], opts: Option<&InvoiceOptions>, lines_from_tables: bool) -> PagesRead {
   let source = source_of(pages);
   let mut warnings = Vec::new();
   // Pages play roles: the invoice's own pages carry the fields; our own purchase order, a
@@ -709,9 +929,17 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
     opts,
     warnings,
     withheld: 0,
+    lines: Vec::new(),
   };
 
-  let invoice_id = reader.string_field(Field::InvoiceId, &parse_identifier);
+  // The invoice's number: under a label of its own as one word, as it always was read; then
+  // under such a label in two words; then under a label that says a number and not whose.
+  let invoice_id = reader
+    .first_string_field(&[
+      (Field::InvoiceId, &parse_identifier),
+      (Field::InvoiceId, &parse_invoice_number),
+    ])
+    .or_else(|| reader.unowned_number());
   let invoice_date = reader.date_field(Field::InvoiceDate);
   let due_date = reader.date_field(Field::DueDate);
   let mut purchase_order = reader.string_field(Field::PurchaseOrder, &parse_identifier);
@@ -733,6 +961,7 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
         opts,
         warnings: Vec::new(),
         withheld: 0,
+        lines: Vec::new(),
       };
       purchase_order = po_reader.string_field(Field::PurchaseOrder, &parse_identifier);
       if purchase_order.is_some() {
@@ -741,8 +970,40 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
     }
   }
   let work_order = reader.string_field(Field::WorkOrder, &parse_identifier);
+  // The amounts, and the line items they check, before the aircraft: a serial number among
+  // the lines may be a part's, and one that stands apart from them is believed before it.
+  let totals = reader.totals();
+  let value = |field: &Option<MoneyField>| field.as_ref().map(|f| f.value);
+  let items = if lines_from_tables {
+    super::items::read(
+      pages,
+      &readable,
+      &super::items::Stated {
+        total: value(&totals.invoice_total),
+        sub_total: value(&totals.sub_total),
+        tax: value(&totals.total_tax),
+        shipping: value(&totals.shipping_cost),
+      },
+      reader.priors.currency.as_deref(),
+    )
+  } else {
+    super::items::ItemsRead::default()
+  };
+  reader.warnings.extend(items.warnings);
+  reader.lines = items.rows;
   let registration = reader.string_field(Field::Registration, &parse_registration);
   let serial = reader.string_field(Field::Serial, &parse_serial);
+  if let Some(span) = serial.as_ref().and_then(|found| found.span.as_ref())
+    && reader.lines.iter().any(|&(index, [x0, y0, x1, y1])| {
+      let (x, y) = ((span.x0 + span.x1) / 2.0, (span.y0 + span.y1) / 2.0);
+      pages[index].page == span.page && x0 <= x && x <= x1 && y0 <= y && y <= y1
+    })
+  {
+    reader.warnings.push(
+      "the serial number returned stands among the line items; it may be a part's and not the aircraft's"
+        .to_string(),
+    );
+  }
   let engine_serial = reader.string_field(Field::EngineSerial, &parse_serial);
   let mut aircraft = Vec::new();
   if registration.is_some() || serial.is_some() || engine_serial.is_some() {
@@ -771,7 +1032,6 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
   let (customer_name, customer_address, _, _, customer_id) = party_fields(party(Field::BillTo));
   let (_, shipping_address, _, _, _) = party_fields(party(Field::ShipTo));
   let (_, remittance_address, _, _, _) = party_fields(party(Field::RemitTo));
-  let totals = reader.totals();
   let last_resort = if totals.invoice_total.is_none() {
     reader.last_resort(&readable)
   } else {
@@ -780,6 +1040,7 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
   let fields = InvoiceFields {
     sub_total: totals.sub_total,
     total_tax: totals.total_tax,
+    shipping_cost: totals.shipping_cost,
     invoice_total: totals.invoice_total,
     amount_due: totals.amount_due,
     invoice_id,
@@ -798,6 +1059,7 @@ pub fn read_pages(pages: &[PageLayout], opts: Option<&InvoiceOptions>) -> PagesR
     shipping_address,
     remittance_address,
     currency_code: reader.priors.currency.clone(),
+    items: items.items,
     ..InvoiceFields::default()
   };
 

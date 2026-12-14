@@ -1,4 +1,5 @@
 use super::*;
+use contentdown::Ruling;
 use lopdf::content::{Content, Operation};
 use lopdf::{Stream, dictionary};
 /// One-page document with Helvetica as /F1 and the given content operations.
@@ -718,4 +719,303 @@ fn a_page_of_turned_text_keeps_what_runs_across_it_in_lines_of_its_own() {
   let stamp = &l.lines[3];
   assert!(close(stamp.x0, 700.0 - 0.207 * 12.0) && close(stamp.x1, 700.0 + 0.718 * 12.0));
   assert!(close(stamp.y1, 612.0 - 300.0));
+}
+
+fn n(v: f64) -> Object {
+  Object::Real(v as f32)
+}
+
+fn path(points: &[(f64, f64)], paint: &str) -> Vec<Operation> {
+  let mut ops: Vec<Operation> = points
+    .iter()
+    .enumerate()
+    .map(|(at, &(x, y))| op(if at == 0 { "m" } else { "l" }, vec![n(x), n(y)]))
+    .collect();
+  ops.push(op(paint, vec![]));
+  ops
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64, paint: &str) -> Vec<Operation> {
+  vec![op("re", vec![n(x), n(y), n(w), n(h)]), op(paint, vec![])]
+}
+
+fn rulings_of(ops: Vec<Operation>) -> Vec<Ruling> {
+  let (doc, page) = doc_with_content(ops);
+  page_layout(&doc, 1, page).rulings
+}
+
+/// The same lines, give or take what a 32-bit number in a content stream loses.
+fn same_lines(found: &[Ruling], expected: &[Ruling]) -> bool {
+  found.len() == expected.len()
+    && found.iter().zip(expected).all(|(a, b)| {
+      [(a.x0, b.x0), (a.y0, b.y0), (a.x1, b.x1), (a.y1, b.y1)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() < 1e-3)
+    })
+}
+
+#[test]
+fn a_stroked_line_across_or_up_the_page_is_a_ruling() {
+  let across = rulings_of(path(&[(100.0, 700.0), (300.0, 700.0)], "S"));
+  assert_eq!(across, [Ruling::across(700.0, 100.0, 300.0)]);
+  // Drawn from its top to its foot: the lesser end still comes first.
+  let up = rulings_of(path(&[(100.0, 700.0), (100.0, 500.0)], "S"));
+  assert_eq!(up, [Ruling::up(100.0, 500.0, 700.0)]);
+  // A page that draws nothing has none.
+  assert_eq!(rulings_of(text_ops(12.0, 72.0, 700.0, "Invoice 4711")), []);
+}
+
+#[test]
+fn a_stroked_box_is_its_four_sides() {
+  let sides = [
+    Ruling::across(600.0, 100.0, 300.0),
+    Ruling::across(500.0, 100.0, 300.0),
+    Ruling::up(100.0, 500.0, 600.0),
+    Ruling::up(300.0, 500.0, 600.0),
+  ];
+  assert_eq!(rulings_of(rect(100.0, 500.0, 200.0, 100.0, "S")), sides);
+  // The same box drawn a corner at a time and closed, by the path or by the stroke.
+  let corners = [
+    (100.0, 500.0),
+    (300.0, 500.0),
+    (300.0, 600.0),
+    (100.0, 600.0),
+  ];
+  assert_eq!(rulings_of(path(&corners, "s")), sides);
+  let mut closed = path(&corners, "h");
+  closed.push(op("S", vec![]));
+  assert_eq!(rulings_of(closed), sides);
+  // Left open, it has three.
+  assert_eq!(rulings_of(path(&corners, "S")).len(), 3);
+  // Filled and stroked at once.
+  assert_eq!(rulings_of(rect(100.0, 500.0, 200.0, 100.0, "B")), sides);
+}
+
+#[test]
+fn a_thin_filled_box_is_a_line_along_its_length_and_a_filled_block_is_none() {
+  // Many a writer draws a rule as a box a fraction of a point deep.
+  let rule = rulings_of(rect(100.0, 500.0, 200.0, 0.5, "f"));
+  assert!(
+    same_lines(&rule, &[Ruling::across(500.25, 100.0, 300.0)]),
+    "{rule:?}"
+  );
+  let rule = rulings_of(rect(100.0, 400.0, 0.5, 80.0, "f*"));
+  assert!(
+    same_lines(&rule, &[Ruling::up(100.25, 400.0, 480.0)]),
+    "{rule:?}"
+  );
+  // Drawn a corner at a time, and never closed: a fill closes it.
+  let corners = [
+    (100.0, 500.0),
+    (300.0, 500.0),
+    (300.0, 500.5),
+    (100.0, 500.5),
+  ];
+  let rule = rulings_of(path(&corners, "f"));
+  assert!(
+    same_lines(&rule, &[Ruling::across(500.25, 100.0, 300.0)]),
+    "{rule:?}"
+  );
+  // The shading behind a heading row is a block, and no line.
+  assert_eq!(rulings_of(rect(100.0, 200.0, 200.0, 14.0, "f")), []);
+  // As deep as a ruling may be, and a hair deeper.
+  assert_eq!(rulings_of(rect(100.0, 200.0, 200.0, 3.0, "f")).len(), 1);
+  assert_eq!(rulings_of(rect(100.0, 200.0, 200.0, 3.2, "f")), []);
+  // A filled shape that is no box: a wedge, a thin shape set at a slant, and a line with
+  // nothing inside it to fill.
+  let wedge = [(100.0, 500.0), (300.0, 500.0), (300.0, 502.0)];
+  assert_eq!(rulings_of(path(&wedge, "f")), []);
+  let slanted = [
+    (100.0, 500.0),
+    (300.0, 501.0),
+    (300.0, 502.5),
+    (100.0, 501.5),
+  ];
+  assert_eq!(rulings_of(path(&slanted, "f")), []);
+  assert_eq!(rulings_of(path(&[(100.0, 500.0), (300.0, 500.0)], "f")), []);
+  // Filled and stroked: its two long sides and its middle are one line, and its ends, each
+  // half a point long, are none.
+  let rule = rulings_of(rect(100.0, 500.0, 200.0, 0.5, "B"));
+  assert_eq!(rule.len(), 1, "{rule:?}");
+}
+
+#[test]
+fn slanted_lines_and_curves_are_not_rulings() {
+  assert_eq!(rulings_of(path(&[(100.0, 700.0), (300.0, 650.0)], "S")), []);
+  assert_eq!(rulings_of(path(&[(100.0, 700.0), (150.0, 500.0)], "S")), []);
+  // Nor is a tick two points long.
+  assert_eq!(rulings_of(path(&[(100.0, 700.0), (102.0, 700.0)], "S")), []);
+  let curve = vec![
+    op("m", vec![n(100.0), n(700.0)]),
+    op(
+      "c",
+      vec![n(150.0), n(760.0), n(250.0), n(760.0), n(300.0), n(700.0)],
+    ),
+    op("S", vec![]),
+  ];
+  assert_eq!(rulings_of(curve), []);
+  // A box with rounded corners: its straight sides are lines, and its corners are not.
+  let rounded = vec![
+    op("m", vec![n(110.0), n(500.0)]),
+    op("l", vec![n(290.0), n(500.0)]),
+    op(
+      "c",
+      vec![n(296.0), n(500.0), n(300.0), n(504.0), n(300.0), n(510.0)],
+    ),
+    op("l", vec![n(300.0), n(590.0)]),
+    op("v", vec![n(300.0), n(600.0), n(290.0), n(600.0)]),
+    op("l", vec![n(110.0), n(600.0)]),
+    op("y", vec![n(100.0), n(600.0), n(100.0), n(590.0)]),
+    op("l", vec![n(100.0), n(510.0)]),
+    op(
+      "c",
+      vec![n(100.0), n(504.0), n(104.0), n(500.0), n(110.0), n(500.0)],
+    ),
+    op("S", vec![]),
+  ];
+  assert_eq!(
+    rulings_of(rounded),
+    [
+      Ruling::across(600.0, 110.0, 290.0),
+      Ruling::across(500.0, 110.0, 290.0),
+      Ruling::up(100.0, 510.0, 590.0),
+      Ruling::up(300.0, 510.0, 590.0),
+    ]
+  );
+}
+
+#[test]
+fn a_path_that_is_not_painted_draws_nothing() {
+  // A clipping box, ended without paint; and then a line that is painted.
+  let mut ops = vec![
+    op("re", vec![n(100.0), n(500.0), n(200.0), n(100.0)]),
+    op("W", vec![]),
+    op("n", vec![]),
+    // And a box as thin as a rule, ended the same way.
+    op("re", vec![n(100.0), n(450.0), n(200.0), n(0.5)]),
+    op("n", vec![]),
+  ];
+  assert_eq!(rulings_of(ops.clone()), []);
+  ops.extend(path(&[(100.0, 400.0), (300.0, 400.0)], "S"));
+  assert_eq!(rulings_of(ops), [Ruling::across(400.0, 100.0, 300.0)]);
+}
+
+#[test]
+fn a_broad_stroke_is_a_bar_and_not_a_ruling() {
+  let stroked = |width: f64| {
+    let mut ops = vec![op("w", vec![n(width)])];
+    ops.extend(path(&[(100.0, 700.0), (300.0, 700.0)], "S"));
+    rulings_of(ops)
+  };
+  assert_eq!(stroked(0.0).len(), 1, "the thinnest line there is");
+  assert_eq!(stroked(2.0).len(), 1);
+  assert_eq!(stroked(3.0).len(), 1);
+  assert_eq!(
+    stroked(14.0),
+    [],
+    "a heading row's shading drawn as a stroke"
+  );
+  // The width is the one in force when the path is stroked, and it is saved and restored.
+  let mut ops = vec![op("q", vec![]), op("w", vec![n(14.0)]), op("Q", vec![])];
+  ops.extend(path(&[(100.0, 700.0), (300.0, 700.0)], "S"));
+  assert_eq!(rulings_of(ops).len(), 1);
+}
+
+#[test]
+fn rulings_are_placed_and_measured_through_the_matrix_they_are_drawn_under() {
+  let under = |scale: f64, width: f64| {
+    let mut ops = vec![
+      op(
+        "cm",
+        vec![n(scale), n(0.0), n(0.0), n(scale), n(10.0), n(20.0)],
+      ),
+      op("w", vec![n(width)]),
+    ];
+    ops.extend(path(&[(50.0, 100.0), (150.0, 100.0)], "S"));
+    rulings_of(ops)
+  };
+  assert_eq!(under(2.0, 1.0), [Ruling::across(220.0, 110.0, 310.0)]);
+  // A stroke of two units is four points broad at twice the size.
+  assert_eq!(under(2.0, 2.0), []);
+  // A quarter turn: what is drawn across is a line up the page.
+  let mut turned = vec![op(
+    "cm",
+    vec![n(0.0), n(1.0), n(-1.0), n(0.0), n(400.0), n(0.0)],
+  )];
+  turned.extend(path(&[(50.0, 100.0), (150.0, 100.0)], "S"));
+  assert_eq!(rulings_of(turned), [Ruling::up(300.0, 50.0, 150.0)]);
+}
+
+#[test]
+fn the_pieces_a_page_draws_a_line_in_are_joined() {
+  let mut ops = path(&[(100.0, 700.0), (200.0, 700.0)], "S");
+  ops.extend(path(&[(200.0, 700.0), (300.0, 700.0)], "S"));
+  ops.extend(rect(300.0, 699.75, 100.0, 0.5, "f"));
+  assert_eq!(rulings_of(ops), [Ruling::across(700.0, 100.0, 400.0)]);
+}
+
+#[test]
+fn a_form_s_rulings_are_placed_through_its_matrix() {
+  let ops = vec![
+    op("q", vec![]),
+    op(
+      "cm",
+      vec![
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        100.into(),
+        600.into(),
+      ],
+    ),
+    op("Do", vec!["Fx".into()]),
+    op("Q", vec![]),
+  ];
+  let (mut doc, page) = doc_with_content(ops);
+  let form_content = Content {
+    operations: path(&[(0.0, 0.0), (80.0, 0.0)], "S"),
+  }
+  .encode()
+  .unwrap();
+  let form = doc.add_object(Stream::new(
+    dictionary! {
+      "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 100.into(), 20.into()],
+      "Matrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 30.into(), 40.into()],
+    },
+    form_content,
+  ));
+  if let Some(Object::Dictionary(p)) = doc.objects.get_mut(&page)
+    && let Ok(Object::Dictionary(res)) = p.get_mut(b"Resources")
+  {
+    res.set(
+      "XObject",
+      Object::Dictionary(dictionary! { "Fx" => Object::Reference(form) }),
+    );
+  }
+  assert_eq!(
+    page_layout(&doc, 1, page).rulings,
+    [Ruling::across(640.0, 130.0, 210.0)]
+  );
+}
+
+#[test]
+fn a_page_of_turned_text_gives_its_rulings_in_the_frame_it_reads_in() {
+  // Text that runs up the page, a rule drawn up the page beside it, and one drawn across.
+  let mut ops = turned_lines([0, 1, -1, 0], |line| (100 + 24 * line, 100));
+  ops.extend(path(&[(90.0, 100.0), (90.0, 400.0)], "S"));
+  ops.extend(path(&[(100.0, 700.0), (300.0, 700.0)], "S"));
+  let (doc, page) = doc_with_content(ops);
+  let l = page_layout(&doc, 1, page);
+  assert_eq!(l.content_rotation, 90);
+  // The page is turned a quarter clockwise about its box, which is 612 across: a line that
+  // stood 90 across stands 522 up, and what ran from 100 to 400 up the page runs across it.
+  // The one drawn across the page runs up it now, and comes after, as lines up a page do.
+  assert_eq!(
+    l.rulings,
+    [
+      Ruling::across(522.0, 100.0, 400.0),
+      Ruling::up(700.0, 312.0, 512.0)
+    ]
+  );
 }

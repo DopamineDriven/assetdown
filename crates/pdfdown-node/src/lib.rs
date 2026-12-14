@@ -12,12 +12,17 @@ mod forms;
 pub mod invoice;
 mod layout;
 mod readers;
+mod tables;
 mod types;
 
 // Public API types (appear in generated .d.ts)
 pub use forms::{ChoiceOption, FormInfo, PageFormField, UnplacedFormField};
 pub use invoice::{InvoiceOptions, InvoiceResult};
-pub use layout::{PageLayout, PlacedImage, TextLine, TextSource, TextWord};
+pub use layout::{PageLayout, PlacedImage, Ruling, TextLine, TextSource, TextWord};
+pub use tables::{
+  CellSpan, ColumnAlignment, ColumnKind, DecimalMark, PageTables, Table, TableCell, TableColumn,
+  TableLink, TableNumber, TableSource,
+};
 pub use types::{
   Attachment, BoxType, Capabilities, PageAnnotation, PageBox, PageImage, PageText, PdfDocument,
   PdfMeta, StructuredPageText,
@@ -177,6 +182,46 @@ pub fn extract_annotations_per_page(buffer: Buffer) -> Result<Vec<PageAnnotation
 pub fn layout_per_page(buffer: Buffer) -> Result<Vec<PageLayout>> {
   let doc = load_doc(buffer.as_ref())?;
   Ok(extract_layout(&doc))
+}
+
+/// The tables of each page, read from the page's own text and the lines it draws: columns,
+/// heading cells, and rows of cells, each cell with the number it reads as and the words it
+/// came from. A page that draws lines up it has its columns between those lines; any other has
+/// them where the cells of its lines stand over each other. A table says which table it
+/// carries on, on its page or on the page before. For a scan, read its layout with OCR and
+/// hand the pages to `tablesFromLayout`.
+#[napi]
+pub fn tables_per_page(buffer: Buffer) -> Result<Vec<PageTables>> {
+  let doc = load_doc(buffer.as_ref())?;
+  Ok(tables::of_layout(&pdfdown::layout::extract_layout(&doc)))
+}
+
+/// The tables of pages from anywhere: a PDF's own layout, `layoutWithOcr`, another package's
+/// pages, or pages the caller built. Only a page's `words`, `lines`, and `rulings` are read.
+#[napi]
+pub fn tables_from_layout(pages: Vec<PageLayout>) -> Vec<PageTables> {
+  tables::of_pages(pages)
+}
+
+pub struct TablesFromLayoutTask(Vec<PageLayout>);
+
+#[napi]
+impl Task for TablesFromLayoutTask {
+  type Output = Vec<PageTables>;
+  type JsValue = Vec<PageTables>;
+
+  fn compute(&mut self) -> Result<Self::Output> {
+    Ok(tables::of_pages(std::mem::take(&mut self.0)))
+  }
+
+  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    Ok(output)
+  }
+}
+
+#[napi]
+pub fn tables_from_layout_async(pages: Vec<PageLayout>) -> AsyncTask<TablesFromLayoutTask> {
+  AsyncTask::new(TablesFromLayoutTask(pages))
 }
 
 /// Every embedded file: `/Names /EmbeddedFiles`, catalog `/AF`, and page `/FileAttachment` annotations.
@@ -623,6 +668,28 @@ pub fn layout_per_page_async(buffer: Buffer) -> AsyncTask<ExtractLayoutTask> {
   AsyncTask::new(ExtractLayoutTask(buffer.to_vec()))
 }
 
+pub struct ExtractTablesTask(Vec<u8>);
+
+#[napi]
+impl Task for ExtractTablesTask {
+  type Output = Vec<PageTables>;
+  type JsValue = Vec<PageTables>;
+
+  fn compute(&mut self) -> Result<Self::Output> {
+    let doc = load_doc(&self.0)?;
+    Ok(tables::of_layout(&pdfdown::layout::extract_layout(&doc)))
+  }
+
+  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    Ok(output)
+  }
+}
+
+#[napi]
+pub fn tables_per_page_async(buffer: Buffer) -> AsyncTask<ExtractTablesTask> {
+  AsyncTask::new(ExtractTablesTask(buffer.to_vec()))
+}
+
 pub struct AttachmentsTask(Vec<u8>);
 
 #[napi]
@@ -974,6 +1041,24 @@ impl Task for SharedLayoutTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     Ok(extract_layout(&self.0.doc))
+  }
+
+  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    Ok(output)
+  }
+}
+
+pub struct SharedTablesTask(Arc<PdfState>);
+
+#[napi]
+impl Task for SharedTablesTask {
+  type Output = Vec<PageTables>;
+  type JsValue = Vec<PageTables>;
+
+  fn compute(&mut self) -> Result<Self::Output> {
+    Ok(tables::of_layout(&pdfdown::layout::extract_layout(
+      &self.0.doc,
+    )))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1371,6 +1456,20 @@ impl PdfDown {
   #[napi]
   pub fn layout_async(&self) -> Result<AsyncTask<SharedLayoutTask>> {
     Ok(AsyncTask::new(SharedLayoutTask(Arc::clone(&self.inner))))
+  }
+
+  /// The tables of each page, read from the page's own text and the lines it draws. See
+  /// `tablesPerPage`.
+  #[napi]
+  pub fn tables(&self) -> Result<Vec<PageTables>> {
+    Ok(tables::of_layout(&pdfdown::layout::extract_layout(
+      &self.inner.doc,
+    )))
+  }
+
+  #[napi]
+  pub fn tables_async(&self) -> Result<AsyncTask<SharedTablesTask>> {
+    Ok(AsyncTask::new(SharedTablesTask(Arc::clone(&self.inner))))
   }
 
   #[napi]

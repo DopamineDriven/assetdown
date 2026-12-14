@@ -74,7 +74,9 @@ export class PdfWorker implements PageVerbs {
     layoutPerPage: new Map<number, Settle<BindingRT<"layoutPerPage">>>(),
     pdfDocument: new Map<number, Settle<BindingRT<"pdfDocument">>>(),
     pdfImageCount: new Map<number, Settle<BindingRT<"pdfImageCount">>>(),
-    pdfMetadata: new Map<number, Settle<BindingRT<"pdfMetadata">>>()
+    pdfMetadata: new Map<number, Settle<BindingRT<"pdfMetadata">>>(),
+    tablesFromLayout: new Map<number, Settle<BindingRT<"tablesFromLayout">>>(),
+    tablesPerPage: new Map<number, Settle<BindingRT<"tablesPerPage">>>()
   };
   private next = 0;
   private ended: Error | undefined;
@@ -260,6 +262,28 @@ export class PdfWorker implements PageVerbs {
     }));
   }
 
+  public tablesFromLayoutAsync(
+    ...args: BindingArgs<"tablesFromLayoutAsync">
+  ): Promise<BindingRT<"tablesFromLayoutAsync">> {
+    return this.ask(this.waiting.tablesFromLayout, (id) => ({
+      type: "call",
+      id,
+      verb: "tablesFromLayout",
+      args
+    }));
+  }
+
+  public tablesPerPageAsync(
+    ...args: BindingArgs<"tablesPerPageAsync">
+  ): Promise<BindingRT<"tablesPerPageAsync">> {
+    return this.ask(this.waiting.tablesPerPage, (id) => ({
+      type: "call",
+      id,
+      verb: "tablesPerPage",
+      args
+    }));
+  }
+
   /** Ends the worker and gives back its memory. Calls still waiting are rejected. */
   public terminate() {
     this.worker.terminate();
@@ -338,6 +362,14 @@ export class PdfWorker implements PageVerbs {
         );
       case "pdfMetadata":
         return this.take(this.waiting.pdfMetadata, data.id)?.resolve(
+          data.value
+        );
+      case "tablesFromLayout":
+        return this.take(this.waiting.tablesFromLayout, data.id)?.resolve(
+          data.value
+        );
+      case "tablesPerPage":
+        return this.take(this.waiting.tablesPerPage, data.id)?.resolve(
           data.value
         );
     }

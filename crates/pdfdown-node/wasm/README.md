@@ -113,6 +113,7 @@ This entry takes a `WebAssembly.Module` and reads no file, which is what a runti
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `extractTextPerPage`, `extractStructuredTextPerPage`    | The text of each page; and the same with headers and footers told from the body              |
 | `layoutPerPage`                                         | Each page as positioned words and the lines they make, with where its pictures are           |
+| `tablesPerPage`, `tablesFromLayout`                     | The tables on each page as columns, heading cells, and rows of cells: from bytes, or pages   |
 | `extractInvoice`, `invoiceFromLayout`                   | Invoice fields, each with where it was found: from a PDF's bytes, or from pages already read |
 | `extractImagesPerPage`, `pdfImageCount`                 | Every picture as a PNG with its page and size; and how many there are, without decoding them |
 | `extractAnnotationsPerPage`, `extractFormFieldsPerPage` | Links and notes; and form fields with what each holds                                        |

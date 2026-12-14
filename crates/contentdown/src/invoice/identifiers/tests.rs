@@ -63,3 +63,34 @@ fn registrations_and_serials() {
   assert_eq!(parse_serial("S/N"), None);
   assert_eq!(parse_serial("A"), None);
 }
+
+#[test]
+fn an_invoice_number_may_be_two_words_where_a_few_capitals_open_it() {
+  assert_eq!(
+    parse_invoice_number("AC 40718").as_deref(),
+    Some("AC 40718")
+  );
+  assert_eq!(
+    parse_invoice_number("LTN  3090417").as_deref(),
+    Some("LTN 3090417"),
+    "the space between them is one space"
+  );
+  assert_eq!(
+    parse_invoice_number("INV-3337").as_deref(),
+    Some("INV-3337"),
+    "one word is read as it always was"
+  );
+  // Capitals that stand before a number without being part of it.
+  for word in ["PAGE", "DATE", "REV", "PO", "BOX"] {
+    assert_eq!(
+      parse_invoice_number(&format!("{word} 10045")),
+      None,
+      "{word}"
+    );
+  }
+  assert_eq!(parse_invoice_number("USD 250.00"), None, "an amount");
+  assert_eq!(parse_invoice_number("dated 10045"), None, "not capitals");
+  assert_eq!(parse_invoice_number("A 10045"), None, "one letter");
+  assert_eq!(parse_invoice_number("PENDING 2031"), None, "a word");
+  assert_eq!(parse_invoice_number("AC 40718 REV 2"), None, "four words");
+}

@@ -116,11 +116,45 @@ pub(crate) fn past_month_end(text: &str, order: Order) -> Option<(String, bool)>
   read(text, order, the_month_s_last)
 }
 
+const WEEKDAYS: [&str; 7] = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+];
+
+/// Whether a word is a day of the week, in full or cut to three letters or more (`Tue`,
+/// `Thurs`), whatever follows it by way of a comma or a point.
+fn is_weekday(word: &str) -> bool {
+  let lower = word
+    .trim_end_matches(|c: char| !c.is_ascii_alphabetic())
+    .to_ascii_lowercase();
+  lower.len() >= 3 && WEEKDAYS.iter().any(|day| day.starts_with(lower.as_str()))
+}
+
+/// The day of a moment written as a day, a `T`, and a time of day (`2031-09-05T10:00:00Z`):
+/// the text before the `T`. The day is the one the text gives, whatever zone it names.
+fn day_of_a_moment(text: &str) -> Option<&str> {
+  let (day, time) = text.split_once('T')?;
+  let clock = time.starts_with(|c: char| c.is_ascii_digit()) && time.contains(':');
+  (day.len() == 10 && clock).then_some(day)
+}
+
 fn read(text: &str, order: Order, admit: Admit) -> Option<(String, bool)> {
   let t = text.trim().trim_end_matches(['.', ',', ';']);
   if t.is_empty() {
     return None;
   }
+  // The day of the week said first is passed over: `Friday 05 September 2031`, `Fri, 05/09/31`.
+  if let Some((first, rest)) = t.split_once(char::is_whitespace)
+    && is_weekday(first)
+  {
+    return read(rest, order, admit);
+  }
+  let t = day_of_a_moment(t).unwrap_or(t);
   // Numeric with one separator kind: 06/23/2018, 31.08.2015, 2022-09-15, 2026/11/01, 01-11-26.
   for sep in ['/', '.', '-'] {
     let parts: Vec<&str> = t.split(sep).collect();
@@ -132,17 +166,19 @@ fn read(text: &str, order: Order, admit: Admit) -> Option<(String, bool)> {
       return numeric(parts[0], parts[1], parts[2], order, admit);
     }
   }
-  // 01-Nov-26, 1-Nov-2026
-  let dashed: Vec<&str> = t.split('-').collect();
-  if dashed.len() == 3
-    && dashed[0].chars().all(|c| c.is_ascii_digit())
-    && let (Ok(d), Some(m), Some(y)) = (
-      dashed[0].parse::<u32>(),
-      month_number(dashed[1]),
-      year_of(dashed[2]),
-    )
-  {
-    return admit(y, m, d).map(|d| (iso(y, m, d), true));
+  // The month by name between the same marks: 01-Nov-26, 1-Nov-2026, 05.Sep.2031, 05/Sep/2031.
+  for sep in ['-', '.', '/'] {
+    let named: Vec<&str> = t.split(sep).collect();
+    if named.len() == 3
+      && named[0].chars().all(|c| c.is_ascii_digit())
+      && let (Ok(d), Some(m), Some(y)) = (
+        named[0].parse::<u32>(),
+        month_number(named[1]),
+        year_of(named[2]),
+      )
+    {
+      return admit(y, m, d).map(|d| (iso(y, m, d), true));
+    }
   }
   // Compact 27MAR2026 / 27MAR26
   if t.len() >= 7 && t.len() <= 9 {

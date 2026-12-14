@@ -44,6 +44,27 @@ pub(crate) fn parse_identifier(text: &str) -> Option<String> {
   Some(collapsed)
 }
 
+/// Words in capitals that stand before a number without being part of it.
+const NOT_A_PREFIX: &[&str] = &["PAGE", "DATE", "REV", "PO", "BOX"];
+
+/// An invoice's number: an identifier as [`parse_identifier`] reads one, or one in two words
+/// where a few capital letters open it (`AC 40718`, `LTN 3090417`) that are neither a
+/// currency's code nor a word such as `PAGE`. Only the invoice's number is read this way: an
+/// order number in two words stays as it was read before.
+pub(crate) fn parse_invoice_number(text: &str) -> Option<String> {
+  let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+  if let Some((head, tail)) = collapsed.split_once(' ')
+    && (2..=5).contains(&head.len())
+    && head.chars().all(|c| c.is_ascii_uppercase())
+    && !super::amounts::CODES.contains(&head)
+    && !NOT_A_PREFIX.contains(&head)
+    && let Some(number) = parse_identifier(tail)
+  {
+    return Some(format!("{head} {number}"));
+  }
+  parse_identifier(text)
+}
+
 /// Three all-digit groups split by `/`, `.` or `-` in a day-month-year or year-month-day
 /// arrangement of lengths, whatever the digits say.
 pub(crate) fn is_date_shaped(text: &str) -> bool {

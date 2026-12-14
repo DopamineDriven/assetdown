@@ -69,6 +69,18 @@ pub struct PlacedImage {
   pub y1: f64,
 }
 
+/// A straight line the page draws across it or up it: a rule of a table, a side of a box, the
+/// line under a heading. It is in the frame the page's words are in. One that runs across the
+/// page has `y0 === y1` and one that runs up it has `x0 === x1`, and the lesser end comes first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[napi(object)]
+pub struct Ruling {
+  pub x0: f64,
+  pub y0: f64,
+  pub x1: f64,
+  pub y1: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[napi(object)]
 pub struct PageLayout {
@@ -107,6 +119,11 @@ pub struct PageLayout {
   pub words: Vec<TextWord>,
   pub lines: Vec<TextLine>,
   pub images: Vec<PlacedImage>,
+  /// The straight lines the page draws, across it and up it, joined where they run on from
+  /// each other: those that run across first, from the top of the page down. Every page this
+  /// package returns has the list, and only a PDF's own drawing puts anything in it: a page
+  /// read from a picture of it has none. A page a caller builds may leave it out.
+  pub rulings: Option<Vec<Ruling>>,
   pub warnings: Vec<String>,
 }
 
@@ -234,7 +251,30 @@ impl From<contentdown::PageLayout> for PageLayout {
       words: value.words.into_iter().map(Into::into).collect(),
       lines: value.lines.into_iter().map(Into::into).collect(),
       images: value.images.into_iter().map(Into::into).collect(),
+      rulings: Some(value.rulings.into_iter().map(Into::into).collect()),
       warnings: value.warnings,
+    }
+  }
+}
+
+impl From<contentdown::Ruling> for Ruling {
+  fn from(value: contentdown::Ruling) -> Self {
+    Ruling {
+      x0: value.x0,
+      y0: value.y0,
+      x1: value.x1,
+      y1: value.y1,
+    }
+  }
+}
+
+impl From<Ruling> for contentdown::Ruling {
+  fn from(value: Ruling) -> Self {
+    contentdown::Ruling {
+      x0: value.x0,
+      y0: value.y0,
+      x1: value.x1,
+      y1: value.y1,
     }
   }
 }
@@ -251,6 +291,12 @@ impl From<PageLayout> for contentdown::PageLayout {
       words: value.words.into_iter().map(Into::into).collect(),
       lines: value.lines.into_iter().map(Into::into).collect(),
       images: value.images.into_iter().map(Into::into).collect(),
+      rulings: value
+        .rulings
+        .unwrap_or_default()
+        .into_iter()
+        .map(Into::into)
+        .collect(),
       warnings: value.warnings,
     }
   }

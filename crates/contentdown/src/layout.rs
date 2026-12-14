@@ -62,6 +62,17 @@ pub struct PlacedImage {
   pub y1: f64,
 }
 
+/// A straight line a page draws across it or up it: a rule of a table, a side of a box, the
+/// line under a heading. It is in the frame the page's words are in. One that runs across the
+/// page has `y0 == y1` and one that runs up it has `x0 == x1`, and the lesser end comes first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ruling {
+  pub x0: f64,
+  pub y0: f64,
+  pub x1: f64,
+  pub y1: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageLayout {
   pub page: u32,
@@ -99,5 +110,10 @@ pub struct PageLayout {
   pub words: Vec<TextWord>,
   pub lines: Vec<TextLine>,
   pub images: Vec<PlacedImage>,
+  /// The straight lines the page draws, across it and up it, joined where they run on from
+  /// each other: those that run across first, from the top of the page down. Only a page
+  /// that says what it draws has any (a PDF's own drawing): a recognized page, and a page
+  /// laid out from a document that is not a drawing, has none.
+  pub rulings: Vec<Ruling>,
   pub warnings: Vec<String>,
 }

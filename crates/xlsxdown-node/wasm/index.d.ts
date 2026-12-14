@@ -270,7 +270,11 @@ export interface InvoiceItem {
  * `includeLayout` is reserved.
  */
 export interface InvoiceOptions {
-  /** Label lexicons to enable; default `["en"]`. */
+  /**
+   * The languages to prefer where two readings of a field tie; default `["en"]`. The labels
+   * of every language the reader knows (mainly `en`, `es`, `fr`, and `de`) are read whatever
+   * this says.
+   */
   languages?: Array<string>
   /** ISO 4217 hint when the page shows only symbols. */
   currency?: string

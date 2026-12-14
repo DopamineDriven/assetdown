@@ -23,6 +23,12 @@ export declare class PdfDown {
   /** Positioned words and lines per page, from the page's content stream (native text only). */
   layout(): Array<PageLayout>
   layoutAsync(): Promise<Array<PageLayout>>
+  /**
+   * The tables of each page, read from the page's own text and the lines it draws. See
+   * `tablesPerPage`.
+   */
+  tables(): Array<PageTables>
+  tablesAsync(): Promise<Array<PageTables>>
   attachments(): Array<Attachment>
   attachmentsAsync(): Promise<Array<Attachment>>
   /**
@@ -113,10 +119,30 @@ export interface Capabilities {
  */
 export declare function capabilitiesAsync(): Promise<Capabilities>
 
+/**
+ * Where a part of a cell's text is in the page's lines: the line, by its index in
+ * `PageLayout.lines`, and the stretch of that line's `text`, so that
+ * `lines[line].text.slice(start, end)` is the part.
+ */
+export interface CellSpan {
+  line: number
+  start: number
+  end: number
+}
+
 export interface ChoiceOption {
   exportValue: string
   displayValue: string
 }
+
+/** The edge the cells of a column share. `Mixed` is no edge, and no middle, that they share. */
+export type ColumnAlignment = 'Left' | 'Right' | 'Center' | 'Mixed'
+
+/**
+ * What most cells of a column hold: `Number` where more than half of the cells that hold
+ * anything read as numbers.
+ */
+export type ColumnKind = 'Text' | 'Number'
 
 /**
  * Which tier named the currency: evidence on the page (an ISO code or an unambiguous glyph),
@@ -133,6 +159,9 @@ export interface DateField {
 }
 
 export type DateOrder = 'Auto' | 'MDY' | 'DMY' | 'YMD'
+
+/** The mark a number's decimals follow. */
+export type DecimalMark = 'Point' | 'Comma'
 
 export type EInvoiceStandard = 'FacturX' | 'ZUGFeRD' | 'XRechnung' | 'UBL' | 'Unknown'
 
@@ -282,7 +311,11 @@ export interface InvoiceItem {
  * `includeLayout` is reserved.
  */
 export interface InvoiceOptions {
-  /** Label lexicons to enable; default `["en"]`. */
+  /**
+   * The languages to prefer where two readings of a field tie; default `["en"]`. The labels
+   * of every language the reader knows (mainly `en`, `es`, `fr`, and `de`) are read whatever
+   * this says.
+   */
   languages?: Array<string>
   /** ISO 4217 hint when the page shows only symbols. */
   currency?: string
@@ -445,7 +478,21 @@ export interface PageLayout {
   words: Array<TextWord>
   lines: Array<TextLine>
   images: Array<PlacedImage>
+  /**
+   * The straight lines the page draws, across it and up it, joined where they run on from
+   * each other: those that run across first, from the top of the page down. Every page this
+   * package returns has the list, and only a PDF's own drawing puts anything in it: a page
+   * read from a picture of it has none. A page a caller builds may leave it out.
+   */
+  rulings?: Array<Ruling>
   warnings: Array<string>
+}
+
+/** The tables of one page. */
+export interface PageTables {
+  /** The page's number, as its layout gives it. */
+  page: number
+  tables: Array<Table>
 }
 
 export interface PageText {
@@ -609,6 +656,18 @@ export interface RenderOptions {
 export declare function renderPagesAsync(buffer: Buffer, opts?: RenderOptions | undefined | null): Promise<Array<RenderedPage>>
 
 /**
+ * A straight line the page draws across it or up it: a rule of a table, a side of a box, the
+ * line under a heading. It is in the frame the page's words are in. One that runs across the
+ * page has `y0 === y1` and one that runs up it has `x0 === x1`, and the lesser end comes first.
+ */
+export interface Ruling {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+/**
  * A standard paper size, as a union keyed on `type`, with its own dimensions in points,
  * portrait: `width` is the short side.
  */
@@ -655,6 +714,107 @@ export interface StructuredPageText {
   body: string
   footer: string
 }
+
+/** One table of a page. */
+export interface Table {
+  /** The box its cells lie in, in the frame of the page's words. */
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  source: TableSource
+  /** Its columns, from the left. */
+  columns: Array<TableColumn>
+  /**
+   * The cell of the heading row that stands over each column, in the order of the columns.
+   * Empty when the table has no heading row.
+   */
+  heading: Array<TableCell>
+  /** Its rows, from the top, each with one cell for each column. */
+  rows: Array<Array<TableCell>>
+  /**
+   * The table this one carries on: the nearest before it, on its page or on the page before,
+   * whose columns stand where its own do.
+   */
+  continues?: TableLink
+}
+
+/**
+ * One cell: its text, the number it reads as where it reads as one, and where it came from.
+ * A cell with nothing in it has an empty text and no words.
+ */
+export interface TableCell {
+  /**
+   * The cell's words, a space between each two. The lines of a cell that wraps are joined
+   * the same way.
+   */
+  text: string
+  number?: TableNumber
+  /** The cell's words, by their indexes in `PageLayout.words`. */
+  words: Array<number>
+  /** The stretch of each line the cell takes its text from, in reading order. */
+  spans: Array<CellSpan>
+}
+
+/** One column of a table: where it lies across the page, and what its cells are like. */
+export interface TableColumn {
+  x0: number
+  x1: number
+  alignment: ColumnAlignment
+  kind: ColumnKind
+}
+
+/**
+ * Which table another carries on: the page it is on, by the page's number (`page`) and by
+ * its place in the array the tables came back in (`position`), and its place among that
+ * page's tables.
+ */
+export interface TableLink {
+  page: number
+  position: number
+  table: number
+}
+
+/** A number as a cell writes it. */
+export interface TableNumber {
+  /**
+   * What it comes to: below nought where the cell writes a minus before or after it, or puts
+   * it in brackets.
+   */
+  value: number
+  /** The currency's code, where the cell gives one or a sign that only one currency has. */
+  currency?: string
+  /** The currency's sign as the cell writes it (`$`, `€`), where it writes one. */
+  symbol?: string
+  /** The mark its decimals follow: the one the page's numbers use. */
+  decimal: DecimalMark
+}
+
+/**
+ * The tables of pages from anywhere: a PDF's own layout, `layoutWithOcr`, another package's
+ * pages, or pages the caller built. Only a page's `words`, `lines`, and `rulings` are read.
+ */
+export declare function tablesFromLayout(pages: Array<PageLayout>): Array<PageTables>
+
+export declare function tablesFromLayoutAsync(pages: Array<PageLayout>): Promise<Array<PageTables>>
+
+/**
+ * What a table's columns were found by: `Grid`, the lines the page draws up it, or
+ * `Alignment`, how the cells of its lines stand over each other.
+ */
+export type TableSource = 'Grid' | 'Alignment'
+
+/**
+ * The tables of each page, read from the page's own text and the lines it draws: columns,
+ * heading cells, and rows of cells, each cell with the number it reads as and the words it
+ * came from. A page that draws lines up it has its columns between those lines; any other has
+ * them where the cells of its lines stand over each other. A table says which table it
+ * carries on, on its page or on the page before. For a scan, read its layout with OCR and
+ * hand the pages to `tablesFromLayout`.
+ */
+export declare function tablesPerPage(buffer: Buffer): Array<PageTables>
+
+export declare function tablesPerPageAsync(buffer: Buffer): Promise<Array<PageTables>>
 
 export interface TaxDetail {
   rate?: NumberField

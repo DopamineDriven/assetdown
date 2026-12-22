@@ -200,3 +200,202 @@ fn ultra_fett_and_semibold_names_are_bold_but_ultralight_is_not() {
   assert!(!bold("NotoSerifKR-Medium"));
   assert!(!bold("Sohne-Kraftig"), "500 is not bold");
 }
+
+/// A font whose encoding dictionary is `encoding`.
+fn courier(encoding: Dictionary) -> Dictionary {
+  dictionary! {
+    "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier",
+    "Encoding" => encoding,
+  }
+}
+
+/// What a font makes of these codes, one byte each.
+fn read(font: &FontInfo<'_>, codes: &[u8]) -> String {
+  codes.iter().map(|&code| font.decode(&[code])).collect()
+}
+
+/// Codes as a mainframe numbers them: a space at 64, capitals from 193, digits from 240.
+fn mainframe_codes() -> Vec<Object> {
+  vec![
+    64.into(),
+    "space".into(),
+    193.into(),
+    "A".into(),
+    "B".into(),
+    "C".into(),
+    241.into(),
+    "one".into(),
+    "two".into(),
+  ]
+}
+
+#[test]
+fn an_entry_of_an_encoding_dictionary_written_as_a_reference_is_read_as_what_it_refers_to() {
+  // A converter of mainframe print files writes the table of what each code is as an object
+  // of its own, and points the encoding at it. lopdf reads the table only where the
+  // dictionary holds it, and takes the font for StandardEncoding otherwise.
+  let mut doc = Document::with_version("1.4");
+  let table = doc.add_object(Object::Array(mainframe_codes()));
+  let by_reference = courier(dictionary! {
+    "Type" => "Encoding", "Differences" => Object::Reference(table),
+  });
+  let codes = [0xC3, 0xC1, 0xC2, 0x40, 0xF1, 0xF2];
+  assert_eq!(read(&load_font(&doc, &by_reference), &codes), "CAB 12");
+  // Written in the dictionary, the same table reads the same.
+  let in_place = courier(dictionary! {
+    "Type" => "Encoding", "Differences" => mainframe_codes(),
+  });
+  let read_in_place = load_font(&doc, &in_place);
+  assert_eq!(read(&read_in_place, &codes), "CAB 12");
+  // And is read as it always was: only a dictionary lopdf cannot read as it stands is read
+  // again. One that states a base encoding and no table is no such dictionary.
+  assert!(read_in_place.table.is_none());
+  let base_only = courier(dictionary! {
+    "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+  });
+  assert!(load_font(&doc, &base_only).table.is_none());
+  // Code for code the two fonts agree, the codes neither table names among them.
+  let read_by_reference = load_font(&doc, &by_reference);
+  for code in 0..=u8::MAX {
+    assert_eq!(
+      read_by_reference.decode(&[code]),
+      read_in_place.decode(&[code]),
+      "code {code}"
+    );
+  }
+
+  // The encoding the differences are laid over may be a reference too: code 154 is a letter
+  // in WinAnsiEncoding, and nothing in StandardEncoding.
+  let base = doc.add_object(Object::Name(b"WinAnsiEncoding".to_vec()));
+  let over_a_reference = courier(dictionary! {
+    "Type" => "Encoding", "BaseEncoding" => Object::Reference(base),
+    "Differences" => Object::Reference(table),
+  });
+  let font = load_font(&doc, &over_a_reference);
+  assert_eq!(read(&font, &[0x9A, 0xC2]), "\u{0161}B");
+
+  // So may it be where the table is written in the dictionary, and where there is none.
+  for encoding in [
+    dictionary! {
+      "Type" => "Encoding", "BaseEncoding" => Object::Reference(base),
+      "Differences" => mainframe_codes(),
+    },
+    dictionary! { "Type" => "Encoding", "BaseEncoding" => Object::Reference(base) },
+  ] {
+    assert_eq!(
+      read(&load_font(&doc, &courier(encoding)), &[0x9A]),
+      "\u{0161}"
+    );
+  }
+
+  // A reference to nothing leaves the font as it was read before.
+  let to_nothing = courier(dictionary! {
+    "Type" => "Encoding", "Differences" => Object::Reference((999, 0)),
+  });
+  assert_eq!(read(&load_font(&doc, &to_nothing), b"AB"), "AB");
+}
+
+#[test]
+fn a_font_s_own_map_to_unicode_is_believed_before_an_encoding_read_through_a_reference() {
+  let mut doc = Document::with_version("1.4");
+  let table = doc.add_object(Object::Array(mainframe_codes()));
+  let cmap = doc.add_object(Stream::new(
+    dictionary! {},
+    b"1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar <C3> <0058> endbfchar\n"
+      .to_vec(),
+  ));
+  let mut font = courier(dictionary! {
+    "Type" => "Encoding", "Differences" => Object::Reference(table),
+  });
+  font.set("ToUnicode", Object::Reference(cmap));
+  // The map speaks for the code it lists, and the encoding for the rest.
+  assert_eq!(read(&load_font(&doc, &font), &[0xC3, 0xC1]), "XA");
+}
+
+#[test]
+fn a_glyph_name_the_list_does_not_hold_costs_a_font_that_one_code_and_not_its_whole_table() {
+  // lopdf drops the whole table of differences, and the base encoding with it, over one name
+  // its list of glyphs does not hold. Here the codes on either side of such a name keep
+  // what the table says of them.
+  let doc = Document::with_version("1.4");
+  let font = courier(dictionary! {
+    "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+    "Differences" => vec![
+      65.into(), "B".into(), "glyph0412".into(), "A".into(),
+    ],
+  });
+  let f = load_font(&doc, &font);
+  assert_eq!(read(&f, &[65, 67]), "BA");
+  // The code under the unknown name reads as it did before, when the table was dropped.
+  assert_eq!(read(&f, &[66]), "B");
+  // A code the table does not name reads through the base encoding the dictionary states,
+  // and no longer through StandardEncoding: 154 is a letter in the one and nothing in the other.
+  assert_eq!(read(&f, &[0x9A, b'z']), "\u{0161}z");
+
+  // The same, where the table is an object of its own.
+  let mut doc = Document::with_version("1.4");
+  let table = doc.add_object(Object::Array(vec![
+    65.into(),
+    "B".into(),
+    "glyph0412".into(),
+    "A".into(),
+  ]));
+  let font = courier(dictionary! {
+    "Type" => "Encoding", "Differences" => Object::Reference(table),
+  });
+  assert_eq!(read(&load_font(&doc, &font), &[65, 66, 67]), "BBA");
+}
+
+#[test]
+fn a_glyph_name_that_spells_out_its_code_point_is_read_by_the_rule_for_such_names() {
+  // Names no list holds, and that need none: `uni` and code units of four digits, `u` and a
+  // code point of four to six, a suffix after a period that is no part of the name, and
+  // parts joined by underscores.
+  let doc = Document::with_version("1.4");
+  let named = |names: &[&str]| {
+    let mut differences: Vec<Object> = vec![65.into()];
+    differences.extend(names.iter().map(|&name| Object::from(name)));
+    let font = courier(dictionary! { "Type" => "Encoding", "Differences" => differences });
+    let codes: Vec<u8> = (65..).take(names.len()).collect();
+    read(&load_font(&doc, &font), &codes)
+  };
+  assert_eq!(
+    named(&["uni0416", "u1F600", "uni00410042"]),
+    "\u{0416}\u{1F600}AB"
+  );
+  assert_eq!(
+    named(&["B.alt", "f_i", "uni0041.sc", "T_uni0068"]),
+    "BfiATh"
+  );
+  // What does not follow the rule is no name: half of a surrogate pair, too few digits, a
+  // code point past the last, digits in small letters, no digits at all, and nothing before
+  // the period. Each code reads as it did before.
+  assert_eq!(
+    named(&[
+      "uniD800", "uni41", "u110000", "uni00e9", "u41", "uni", ".notdef", "u00e9"
+    ]),
+    "ABCDEFGH"
+  );
+}
+
+#[test]
+fn a_table_of_differences_is_read_as_far_as_it_is_well_formed() {
+  // A code past the last a byte can hold names nothing, and the names after it are dropped
+  // until the table states a code again. One name the list does not hold sends the table
+  // down this road at all.
+  let doc = Document::with_version("1.4");
+  let font = courier(dictionary! {
+    "Type" => "Encoding",
+    "Differences" => vec![
+      65.into(), "glyph0412".into(),
+      300.into(), "Z".into(),
+      67.into(), "X".into(), Object::Null, "Y".into(),
+      255.into(), "A".into(), "B".into(),
+    ],
+  });
+  let f = load_font(&doc, &font);
+  assert_eq!(read(&f, &[67, 68]), "XY");
+  assert_eq!(read(&f, &[255]), "A");
+  // The name after the last code a byte can hold is not carried round to the first.
+  assert_eq!(read(&f, &[0]), "\u{0}");
+}

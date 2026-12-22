@@ -22,6 +22,10 @@ pub(crate) struct FontInfo<'a> {
   /// The font's `/ToUnicode` map, consulted before `encoding`: it is the producer's own statement
   /// of what each code means, and the one a viewer's copy-and-paste follows.
   pub to_unicode: Option<ToUnicode>,
+  /// What each one-byte code is, for a font whose encoding dictionary lopdf cannot read as it
+  /// stands (see [`encoding_table`]). Consulted before `encoding`, which for such a font is
+  /// only what lopdf fell back to.
+  pub table: Option<Vec<Option<String>>>,
   pub encoding: Option<Encoding<'a>>,
   /// Composite (Type0) fonts consume two bytes per code.
   pub two_byte: bool,
@@ -76,6 +80,146 @@ fn array_of<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&
 }
 
 /// `ABCDEF+Helvetica-Bold` → `Helvetica-Bold`.
+/// The entries of an encoding dictionary that lopdf reads only where the dictionary holds them.
+const ENCODING_ENTRIES: [&[u8]; 2] = [b"Differences", b"BaseEncoding"];
+
+/// A font dictionary with this encoding and nothing else, to ask lopdf what the encoding is.
+fn font_of(encoding: Dictionary) -> Dictionary {
+  let mut font = Dictionary::new();
+  font.set("Type", Object::Name(b"Font".to_vec()));
+  font.set("Encoding", Object::Dictionary(encoding));
+  font
+}
+
+/// What an encoding makes of each one-byte code, where it makes anything of it.
+fn table_of(encoding: &Encoding<'_>) -> Vec<Option<String>> {
+  (0..=u8::MAX)
+    .map(|code| {
+      encoding
+        .bytes_to_string(&[code])
+        .ok()
+        .filter(|text| !text.is_empty())
+    })
+    .collect()
+}
+
+/// The text of a name lopdf's list of glyphs holds. lopdf keeps the list to itself, so it is
+/// asked through a table that gives the name to code 0. For a name it does not hold it falls
+/// back to StandardEncoding, which has nothing at that code.
+fn listed(doc: &Document, name: &str) -> Option<String> {
+  let mut encoding = Dictionary::new();
+  encoding.set(
+    "Differences",
+    vec![Object::Integer(0), Object::Name(name.as_bytes().to_vec())],
+  );
+  table_of(&font_of(encoding).get_font_encoding(doc).ok()?).swap_remove(0)
+}
+
+/// The text of a name that spells out its code point, as the Adobe Glyph List Specification
+/// has it: `uni` and UTF-16 code units of four capital hex digits each, none of them half of
+/// a surrogate pair, or `u` and one code point of four to six.
+fn spelled(name: &str) -> Option<String> {
+  let hex = |digits: &str| {
+    digits
+      .bytes()
+      .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+  };
+  let scalar = |digits: &str| {
+    u32::from_str_radix(digits, 16)
+      .ok()
+      .and_then(char::from_u32)
+  };
+  if let Some(units) = name.strip_prefix("uni") {
+    return (!units.is_empty() && units.len().is_multiple_of(4) && hex(units))
+      .then(|| {
+        (0..units.len())
+          .step_by(4)
+          .map(|at| scalar(&units[at..at + 4]))
+          .collect()
+      })
+      .flatten();
+  }
+  let digits = name.strip_prefix('u')?;
+  ((4..=6).contains(&digits.len()) && hex(digits))
+    .then(|| scalar(digits))
+    .flatten()
+    .map(String::from)
+}
+
+/// The text a glyph name stands for, by the same specification: the name up to its first
+/// period, in parts joined by underscores, each a name of the list or one that spells out its
+/// code point. A name with a part that is neither stands for nothing known.
+fn text_of_glyph(doc: &Document, name: &[u8]) -> Option<String> {
+  std::str::from_utf8(name)
+    .ok()?
+    .split('.')
+    .next()?
+    .split('_')
+    .map(|part| listed(doc, part).or_else(|| spelled(part)))
+    .collect()
+}
+
+/// The text of each one-byte code, for a font whose encoding dictionary lopdf cannot read as
+/// it stands. Two things stop it, and either makes it take the font for StandardEncoding, so
+/// that every code reads as another character:
+///
+/// - `/Differences` or `/BaseEncoding` written as a reference to another object. lopdf reads
+///   the two only where the dictionary holds them. Here both are resolved first.
+/// - a name in `/Differences` that its list of glyphs does not hold. It drops the whole
+///   table, and the base encoding with it, over one such name.
+///
+/// So the table is laid over the base encoding here, a name at a time: a name the list holds,
+/// or one that spells out its code point, gives its code that text, and a name that is
+/// neither leaves its code to read as it did before (it has no entry, and `decode` goes on to
+/// lopdf's encoding).
+///
+/// The table is kept as the font's own, since lopdf's encoding borrows the dictionary it was
+/// read from. A font lopdf reads as it stands has none, and reads through `read` as before.
+fn encoding_table(
+  doc: &Document,
+  dict: &Dictionary,
+  read: Option<&Encoding<'_>>,
+) -> Option<Vec<Option<String>>> {
+  let stated = dict_of(doc, dict, b"Encoding")?;
+  let referred = ENCODING_ENTRIES
+    .iter()
+    .any(|key| matches!(stated.get(key), Ok(Object::Reference(_))));
+  let taken = !stated.has(b"Differences") || matches!(read, Some(Encoding::Differences(_)));
+  if !referred && taken {
+    return None;
+  }
+  let mut in_place = stated.clone();
+  for key in ENCODING_ENTRIES {
+    if let Some(value) = stated.get(key).ok().and_then(|entry| deref(doc, entry)) {
+      in_place.set(key, value.clone());
+    }
+  }
+  // The base encoding is what lopdf reads of the dictionary without its table.
+  let differences = in_place.remove(b"Differences");
+  let mut table = table_of(&font_of(in_place).get_font_encoding(doc).ok()?);
+  // A number says which code the names after it start at, each name one code on from the
+  // last. A number no byte can hold names no code, and the names after it are dropped.
+  let mut code: Option<usize> = None;
+  for entry in differences
+    .as_ref()
+    .and_then(|differences| differences.as_array().ok())
+    .into_iter()
+    .flatten()
+  {
+    match entry {
+      Object::Integer(at) => code = usize::try_from(*at).ok().filter(|at| *at < table.len()),
+      Object::Name(name) => {
+        if let Some(at) = code {
+          table[at] = text_of_glyph(doc, name);
+          code = Some(at + 1).filter(|next| *next < table.len());
+        }
+      }
+      _ => {}
+    }
+  }
+  Some(table)
+}
+
 fn strip_subset_prefix(name: &str) -> &str {
   match name.split_once('+') {
     Some((prefix, rest)) if prefix.len() == 6 && prefix.chars().all(|c| c.is_ascii_uppercase()) => {
@@ -268,10 +412,12 @@ pub(crate) fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> FontInfo
     })
     .map(|bytes| ToUnicode::parse(&bytes));
 
+  let encoding = dict.get_font_encoding(doc).ok();
   FontInfo {
     name,
     to_unicode,
-    encoding: dict.get_font_encoding(doc).ok(),
+    table: encoding_table(doc, dict, encoding.as_ref()),
+    encoding,
     two_byte: is_type0,
     widths,
     default_width,
@@ -348,6 +494,12 @@ impl FontInfo<'_> {
       && let Some(text) = map.lookup(bytes)
     {
       return text;
+    }
+    if let Some(table) = &self.table
+      && let [code] = bytes
+      && let Some(Some(text)) = table.get(usize::from(*code))
+    {
+      return text.clone();
     }
     if let Some(enc) = &self.encoding
       && let Ok(s) = enc.bytes_to_string(bytes)

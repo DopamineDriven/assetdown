@@ -1019,3 +1019,45 @@ fn a_page_of_turned_text_gives_its_rulings_in_the_frame_it_reads_in() {
     ]
   );
 }
+
+#[test]
+fn a_page_set_in_codes_its_font_explains_through_a_reference_reads_as_text() {
+  // Text as a mainframe numbers its characters, in a font whose table of differences is an
+  // object of its own.
+  let shown = Object::String(
+    vec![0xC3, 0xC1, 0xC2, 0x40, 0xF1, 0xF2],
+    lopdf::StringFormat::Hexadecimal,
+  );
+  let ops = vec![
+    op("BT", vec![]),
+    op("Tf", vec!["F1".into(), 12.0.into()]),
+    op("Td", vec![72.0.into(), 700.0.into()]),
+    op("Tj", vec![shown]),
+    op("ET", vec![]),
+  ];
+  let (mut doc, page) = doc_with_content(ops);
+  let table = doc.add_object(Object::Array(vec![
+    64.into(),
+    Object::Name(b"space".to_vec()),
+    193.into(),
+    Object::Name(b"A".to_vec()),
+    Object::Name(b"B".to_vec()),
+    Object::Name(b"C".to_vec()),
+    241.into(),
+    Object::Name(b"one".to_vec()),
+    Object::Name(b"two".to_vec()),
+  ]));
+  let font = doc
+    .objects
+    .values_mut()
+    .find_map(|object| match object {
+      Object::Dictionary(dict) if dict.has(b"BaseFont") => Some(dict),
+      _ => None,
+    })
+    .expect("the page's font");
+  font.set(
+    "Encoding",
+    dictionary! { "Type" => "Encoding", "Differences" => Object::Reference(table) },
+  );
+  assert_eq!(lines_of(&doc, page), ["CAB 12"]);
+}

@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/docx2pdf",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Convenient rust-powered docx to pdf conversion for node",
   "keywords": [
     "N-API",

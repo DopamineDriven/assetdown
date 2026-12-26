@@ -1,6 +1,6 @@
 {
   "name": "@d0paminedriven/voyagedown",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rust powered Voyage token and image usage counting for Node",
   "keywords": [
     "N-API",

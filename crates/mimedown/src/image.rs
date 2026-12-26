@@ -180,7 +180,7 @@ pub struct ImageFacts {
 impl ImageFacts {
   /// Width over height. None for an image that states no size.
   pub fn aspect_ratio(&self) -> Option<f64> {
-    (self.height > 0.0).then(|| self.width / self.height)
+    (self.height > 0.0).then_some(self.width / self.height)
   }
 
   /// The facts of an image of this size, with everything a format may add left unsaid.

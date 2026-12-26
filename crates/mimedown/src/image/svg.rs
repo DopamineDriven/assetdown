@@ -60,7 +60,7 @@ fn pixels(written: &str) -> Option<f64> {
     let times = digits.checked_mul(pixels)?;
     let over = 10u64.checked_pow(places)?.checked_mul(of_the_unit)?;
     // Both are below the bound, so each is the same number as a float.
-    (times < EXACT && over < EXACT).then(|| times as f64 / over as f64)
+    (times < EXACT && over < EXACT).then_some(times as f64 / over as f64)
   });
   exactly.or_else(|| {
     let size: f64 = number.parse().ok()?;

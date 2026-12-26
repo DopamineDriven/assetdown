@@ -23,7 +23,7 @@ pub(crate) struct Expected {
 /// A width over a height, when both are more than nothing.
 fn shape(width: Option<f64>, height: Option<f64>) -> Option<f64> {
   let (width, height) = (width?, height?);
-  (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0).then(|| width / height)
+  (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0).then_some(width / height)
 }
 
 /// Whether a picture is one an engine paints as a picture, so that its shape can be looked for.

@@ -1,0 +1,13 @@
+[package]
+description            = "Convenient Voyage token counting"
+edition.workspace      = true
+keywords               = ["voyage", "tokenizer", "tokens", "embeddings"]
+license                = { workspace = true }
+name                   = "voyagedown"
+repository.workspace   = true
+rust-version.workspace = true
+version                = "0.1.0"
+
+[dependencies]
+thiserror.workspace  = true
+tokenizers.workspace = true

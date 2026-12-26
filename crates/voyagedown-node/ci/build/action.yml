@@ -1,0 +1,80 @@
+name: Build voyagedown-node
+description: >-
+  Build the addon for one target on this runner and upload it as an artifact. When asked,
+  also run the test suite against it here.
+
+inputs:
+  target:
+    description: The Rust target triple, as listed in package.json napi.targets.
+    required: true
+  flags:
+    description: Extra `napi build` flags for the target, from ci/matrix.ts.
+    default: ""
+  test:
+    description: >-
+      Whether to run the test suite against what was built, on this runner. For a target
+      whose runners are scarce: the build and its test then wait for one runner, not two.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: stable
+        targets: ${{ inputs.target }}
+    - name: Cache cargo
+      uses: actions/cache@v5
+      with:
+        # The cargo workspace root is the repository root, so `target/` is there.
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          ~/.napi-rs
+          .cargo-cache
+          target/
+        key: voyagedown-node-${{ inputs.target }}-cargo-${{ runner.os }}
+    - uses: mlugg/setup-zig@v2
+      if: ${{ contains(inputs.target, 'musl') }}
+      with:
+        version: 0.14.1
+    - name: Install cargo-zigbuild
+      uses: taiki-e/install-action@v2
+      if: ${{ contains(inputs.target, 'musl') }}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      with:
+        tool: cargo-zigbuild
+    - name: Build
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        FLAGS: ${{ inputs.flags }}
+      # FLAGS is left unquoted on purpose: it is zero or more separate flags.
+      run: yarn workspace @d0paminedriven/voyagedown napi build --platform --esm --release --target "$TARGET" $FLAGS
+    - name: Upload artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: bindings-${{ inputs.target }}
+        # `napi artifacts` needs the whole WASI loader set alongside the .wasm. The loader
+        # and its declarations travel too, so tests and the publish step use the files this
+        # run generated, not ones committed earlier.
+        path: |
+          crates/voyagedown-node/voyagedown-node.*.node
+          crates/voyagedown-node/voyagedown-node.*.wasm
+          crates/voyagedown-node/index.js
+          crates/voyagedown-node/index.d.ts
+          crates/voyagedown-node/browser.js
+          crates/voyagedown-node/*.wasi*.cjs
+          crates/voyagedown-node/*.wasi*.d.cts
+          crates/voyagedown-node/*.wasi*-browser.js
+          crates/voyagedown-node/*.wasi*-deferred.js
+          crates/voyagedown-node/*.wasi*-deferred.d.ts
+          crates/voyagedown-node/wasi-worker*.mjs
+        if-no-files-found: error
+    - name: Test what was built
+      if: ${{ inputs.test == 'true' }}
+      shell: bash
+      run: yarn workspace @d0paminedriven/voyagedown test

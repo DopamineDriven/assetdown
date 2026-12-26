@@ -28,6 +28,8 @@ members = [
   "crates/tiffdown-node",
   "crates/videodown",
   "crates/videodown-node",
+  "crates/voyagedown",
+  "crates/voyagedown-node",
   "crates/xlsdown",
   "crates/xlsdown-node",
   "crates/xlsxdown",
@@ -79,44 +81,51 @@ tesseract-rs = { version = "0.4.0", default-features = false, features = [
   "use-system-tesseract"
 ] }
 thiserror = { version = "2.0.21" }
+tokenizers = { version = "=1.0.1", default-features = false, features = [
+  "bpe",
+  "convert",
+  "normalizers"
+] }
 unicode-normalization = "0.1.26"
 weezl = "0.2.1"
 zip = { version = "9.5.1", default-features = false, features = [
   "deflate-flate2-zlib-rs"
 ] }
 
-audiodown      = { path = "crates/audiodown" }
-audiodown-node = { path = "crates/audiodown-node" }
-cfbdown        = { path = "crates/cfbdown" }
-contentdown    = { path = "crates/contentdown" }
-docdown        = { path = "crates/docdown" }
-docdown-node   = { path = "crates/docdown-node" }
-docx2pdf       = { path = "crates/docx2pdf" }
-docx2pdf-node  = { path = "crates/docx2pdf-node" }
-docxdown       = { path = "crates/docxdown" }
-docxdown-node  = { path = "crates/docxdown-node" }
-jpegdown       = { path = "crates/jpegdown" }
-jpegdown-node  = { path = "crates/jpegdown-node" }
-mimedown       = { path = "crates/mimedown" }
-mimedown-node  = { path = "crates/mimedown-node" }
-ocrdown        = { path = "crates/ocrdown" }
-ooxmldown      = { path = "crates/ooxmldown" }
-pdfdown        = { path = "crates/pdfdown" }
-pdfdown-meta   = { path = "crates/pdfdown-meta" }
-pdfdown-node   = { path = "crates/pdfdown-node" }
-pdfdown-ocr    = { path = "crates/pdfdown-ocr" }
-pptxdown       = { path = "crates/pptxdown" }
-pptxdown-node  = { path = "crates/pptxdown-node" }
-rtfdown        = { path = "crates/rtfdown" }
-rtfdown-node   = { path = "crates/rtfdown-node" }
-tiffdown       = { path = "crates/tiffdown" }
-tiffdown-node  = { path = "crates/tiffdown-node" }
-videodown      = { path = "crates/videodown" }
-videodown-node = { path = "crates/videodown-node" }
-xlsdown        = { path = "crates/xlsdown" }
-xlsdown-node   = { path = "crates/xlsdown-node" }
-xlsxdown       = { path = "crates/xlsxdown" }
-xlsxdown-node  = { path = "crates/xlsxdown-node" }
+audiodown       = { path = "crates/audiodown" }
+audiodown-node  = { path = "crates/audiodown-node" }
+cfbdown         = { path = "crates/cfbdown" }
+contentdown     = { path = "crates/contentdown" }
+docdown         = { path = "crates/docdown" }
+docdown-node    = { path = "crates/docdown-node" }
+docx2pdf        = { path = "crates/docx2pdf" }
+docx2pdf-node   = { path = "crates/docx2pdf-node" }
+docxdown        = { path = "crates/docxdown" }
+docxdown-node   = { path = "crates/docxdown-node" }
+jpegdown        = { path = "crates/jpegdown" }
+jpegdown-node   = { path = "crates/jpegdown-node" }
+mimedown        = { path = "crates/mimedown" }
+mimedown-node   = { path = "crates/mimedown-node" }
+ocrdown         = { path = "crates/ocrdown" }
+ooxmldown       = { path = "crates/ooxmldown" }
+pdfdown         = { path = "crates/pdfdown" }
+pdfdown-meta    = { path = "crates/pdfdown-meta" }
+pdfdown-node    = { path = "crates/pdfdown-node" }
+pdfdown-ocr     = { path = "crates/pdfdown-ocr" }
+pptxdown        = { path = "crates/pptxdown" }
+pptxdown-node   = { path = "crates/pptxdown-node" }
+rtfdown         = { path = "crates/rtfdown" }
+rtfdown-node    = { path = "crates/rtfdown-node" }
+tiffdown        = { path = "crates/tiffdown" }
+tiffdown-node   = { path = "crates/tiffdown-node" }
+videodown       = { path = "crates/videodown" }
+videodown-node  = { path = "crates/videodown-node" }
+voyagedown      = { path = "crates/voyagedown" }
+voyagedown-node = { path = "crates/voyagedown-node" }
+xlsdown         = { path = "crates/xlsdown" }
+xlsdown-node    = { path = "crates/xlsdown-node" }
+xlsxdown        = { path = "crates/xlsxdown" }
+xlsxdown-node   = { path = "crates/xlsxdown-node" }
 
 [profile.release]
 lto   = true

@@ -17,6 +17,7 @@ All need Node 24 or later.
 | [`@d0paminedriven/pptxdown`](https://www.npmjs.com/package/@d0paminedriven/pptxdown)       | pptx: text, slides and their shapes, Markdown, tables, images, annotations, notes, charts as data, audio and video clips, metadata, layout, invoice fields | `PptxDown`  | [`crates/pptxdown-node`](crates/pptxdown-node)       |
 | [`@d0paminedriven/audiodown`](https://www.npmjs.com/package/@d0paminedriven/audiodown)     | MP3 and WAV: metadata, PCM decoding, waveform peaks                                                                                                        | `AudioDown` | [`crates/audiodown-node`](crates/audiodown-node)     |
 | [`@d0paminedriven/videodown`](https://www.npmjs.com/package/@d0paminedriven/videodown)     | MP4, MOV, WebM and MKV: metadata, keyframe index, cover art, poster image, audio-track waveform peaks                                                      | `VideoDown` | [`crates/videodown-node`](crates/videodown-node)     |
+| [`@d0paminedriven/voyagedown`](https://www.npmjs.com/package/@d0paminedriven/voyagedown)   | Voyage token counts for text, and image usage for the multimodal models, without Python                                                                    | `VoyageDown` | [`crates/voyagedown-node`](crates/voyagedown-node)   |
 
 Each package has a class that parses a buffer once and is read from as often as needed, free functions that take a buffer for one call, and `...Async` forms that do their work off the JavaScript thread.
 
@@ -34,6 +35,7 @@ One npm package each. `pdfdown-node` builds two: the base package, and the OCR s
 | [`pptxdown-node`](crates/pptxdown-node)   | `@d0paminedriven/pptxdown`                               | `pptxdown`               |
 | [`audiodown-node`](crates/audiodown-node) | `@d0paminedriven/audiodown`                              | `audiodown`              |
 | [`videodown-node`](crates/videodown-node) | `@d0paminedriven/videodown`                              | `videodown`              |
+| [`voyagedown-node`](crates/voyagedown-node) | `@d0paminedriven/voyagedown`                             | `voyagedown`             |
 
 ### Format libraries
 
@@ -48,6 +50,7 @@ Plain Rust, with no dependency on Node.
 | [`pptxdown`](crates/pptxdown)       | PresentationML decks read into slides and their shapes                  | `ooxmldown`, `contentdown`               |
 | [`audiodown`](crates/audiodown)     | MP3 and WAV metadata, PCM decoding, waveform peaks                      |                                          |
 | [`videodown`](crates/videodown)     | MP4, MOV, WebM and MKV demux, metadata, keyframes, posters, audio peaks |                                          |
+| [`voyagedown`](crates/voyagedown)   | Voyage token counting and multimodal image usage                        |                                          |
 
 ### Shared crates
 
@@ -68,6 +71,7 @@ docxdown-node   →  docxdown     →  ooxmldown, contentdown
 pptxdown-node   →  pptxdown     →  ooxmldown, contentdown
 audiodown-node  →  audiodown
 videodown-node  →  videodown
+voyagedown-node →  voyagedown
 ```
 
 ## Layout
